@@ -1,17 +1,17 @@
 ---
 layout: docs
-page_title: Cycle detection for AI agents
+page_title: Detect AI agent loops
 description: >-
   Detect AI agents stuck in tool-call loops with Consul Agentic Runtime Fabric cycle detection, then open an agent-scoped circuit to block unproductive requests.
 # START AUTO GENERATED METADATA, DO NOT EDIT
 created_at: 2026-11-02T21:48:16.000Z
-last_modified: 2026-12-03T18:16:36.000Z
+last_modified: 2026-12-03T19:25:06.000Z
 # END AUTO GENERATED METADATA
 ---
 
-# Cycle detection for AI agents
+# Detect AI agent loops
 
-AI agents can get stuck in loops, calling the same tool with the same arguments and getting the same results while every request succeeds. Cycle detection finds these unproductive loops so that Consul can open the affected agent's circuit and reject its later requests. Agentic Analytics implements cycle detection in Consul Agentic Runtime Fabric.
+AI agents can get stuck in loops, calling the same tool with the same arguments and getting the same results while every request succeeds. Cycle detection finds these unproductive loops. Agentic Analytics then opens the affected agent's circuit, and the AI Inference Gateway and MCP Sidecar reject the agent's later requests until the circuit closes. Agentic Analytics implements cycle detection in Consul Agentic Runtime Fabric.
 
 @include '../../../global/partials/alerts/beta.mdx'
 
@@ -29,11 +29,11 @@ The circuit is agent scoped. It stops the affected agent without blocking other 
 
 ## How it works
 
-1. The AI Inference Gateway and MCP Sidecars emit correlated spans that record each tool call's name, arguments, and results, within your content-capture policy. Refer to [Auto-instrumentation for AI agents](/consul/docs/agentic-mesh/observability/auto-instrumentation).
-1. A trace producer, such as a span relay, puts each trace ID on a BullMQ queue as evidence arrives. The same trace ID can be queued several times as the workflow grows.
+1. The [AI Inference Gateway](/consul/docs/agentic-mesh/model-access) and [MCP Sidecars](/consul/docs/agentic-mesh/tool-access) emit correlated spans that record each tool call's name, arguments, and results, within your content-capture policy. Refer to [Trace AI agent model and tool calls](/consul/docs/agentic-mesh/observability/auto-instrumentation).
+1. A trace producer, such as a span relay, puts each trace ID on a [BullMQ queue](https://docs.bullmq.io/) as evidence arrives. The same trace ID can be queued several times as the workflow grows.
 1. Agentic Analytics takes trace IDs from the queue, retrieves the spans from the trace backend, and runs the structural and semantic checks. It analyzes an incomplete trace again on a later pass.
-1. The circuit policy evaluates each finding and decides whether to open the agent's circuit.
-1. The decision is published to protection-state storage, with the agent's identity, the policy context, the reason, and how long the decision is valid.
+1. Agentic Analytics applies the circuit policy to each finding and decides whether to open the agent's circuit.
+1. Agentic Analytics publishes the decision to protection-state storage, with the agent's identity, the policy context, the reason, and how long the decision is valid.
 1. The AI Inference Gateway or MCP Sidecar checks the protection state before it forwards the agent's later requests. While the circuit is open, it rejects them with HTTP `503`.
 
 Analysis runs asynchronously. It never holds the original request open while it waits for evidence. Agentic Analytics runs the passes for one trace one at a time, and analyzes different traces concurrently, up to a configured limit.
@@ -42,31 +42,38 @@ The [Detect agent loops](/consul/docs/agentic-mesh/architecture#detect-agent-loo
 
 <!-- TODO: Map each Agentic Analytics image to its role: csl-ag-ana, csl-ig-pro, and csl-nod-rly. For example, which image is the analytics worker, the span relay, and the decision publisher. -->
 
-## How cycles are detected
+## How cycle detection finds loops
 
-A finding requires both a repeated structure and repeated results. The cycle detector looks for the same agent repeating a tool call with the same argument values within a workflow. It does not just count calls to a tool.
+Cycle detection reports a loop only when the agent repeats both its actions and the results it gets back. Counting calls to a tool is not enough, because an agent can call the same tool many times and still make progress. The detector runs two checks:
 
-### Structural check
+| Check | Question | Example match |
+| --- | --- | --- |
+| Structural | Does the agent repeat the same steps with the same arguments? | `query_records` with `{"filter":"status:active","page":1}`, called again and again |
+| Semantic | Do the repeated steps return the same or similar results? | The same records each time |
 
-The detector reduces the trace to an ordered sequence of workflow steps, such as tool calls, delegations, and summaries. It finds the longest runs of a repeating unit and collapses duplicate matches. Runs that meet the configured minimum repetition count go to the semantic check.
+### Structural check: repeated steps
 
-A repeating unit can be one step, such as `query_records` with the same filter and page values. It can also be several steps, such as a call followed by a summary. For a multi-step unit, the detector compares each tool call's arguments with the same call in the other repetitions.
+1. The detector turns the trace into an ordered list of workflow steps, such as tool calls, delegations to other agents, and summaries.
+1. It finds the longest run of a repeating unit. A unit can be one step, or several steps, such as a tool call followed by a summary.
+1. It compares each tool call's arguments with the same call in the other repetitions.
+1. A run that repeats at least the configured minimum number of times goes to the semantic check.
 
-### Semantic check
+### Semantic check: repeated results
 
-The detector compares outputs at the same position across repetitions. It compares each retrieval result with the other retrieval results, and each summary with the other summaries. It never compares a retrieval result with a summary.
+The detector compares results from the same step across repetitions. For example, it compares each `query_records` result with the other `query_records` results, and each summary with the other summaries. It never compares a tool result with a summary.
 
-The detector reduces outputs to their values before comparing them, so shared field names alone do not make different results match. Identical outputs match directly. Otherwise, the detector compares text embeddings against a configurable similarity threshold.
+The detector compares values, not field names, so two different results with the same fields do not match. Identical results match immediately. For other results, the detector compares text embeddings and counts a match when their similarity meets a configurable threshold.
 
-The detector reports a run as unproductive when at least one position repeats the same or a sufficiently similar result across passes. Not every position has to stay unchanged. Review this behavior for workflows with intentionally stable intermediate results.
+The detector reports a loop when at least one step returns the same or similar results across repetitions, even if other steps change. A workflow that returns the same intermediate result on purpose, such as a status check, can produce a finding. Test those workflows before you turn on enforcement.
 
-### What is not a cycle
+### What is not a loop
 
-- An agent that changes the `page` argument and retrieves new records makes progress, even though it repeats the tool name.
-- A call with unchanged arguments can return new data when the underlying state changes.
-- A structural match alone does not open the circuit. The semantic check must also match.
+| Situation | Why it is not a loop |
+| --- | --- |
+| The agent changes the `page` argument and gets new records. | The arguments change, so the structural check does not match. |
+| The agent repeats a call with the same arguments, and the underlying data has changed. | The results change, so the semantic check does not match. |
 
-A finding is evidence for the circuit policy. It does not prove that the whole task failed or that all repeated work was unnecessary.
+Both checks must match before the detector reports a finding. A finding is evidence for the circuit policy. It does not prove that the task failed or that all repeated work was unnecessary.
 
 ## Protection state and recovery
 
@@ -75,7 +82,7 @@ A finding is evidence for the circuit policy. It does not prove that the whole t
 | Closed | The agent's requests proceed when they pass the other controls. |
 | Open | The gateway or sidecar rejects the agent's requests with HTTP `503`. |
 
-Each published decision records the agent's identity, the policy context, the reason, and a validity period, so that enforcement can tell current protection from stale state.
+Each published decision records the agent's identity, the policy context, the reason, and a validity period, so that the gateway and sidecar ignore expired decisions.
 
 A circuit closes again in one of two ways:
 
@@ -98,7 +105,7 @@ Neither shows that the agent's behavior is fixed. Opening the circuit does not c
 ## Related documentation
 
 - [Configure cycle detection](/consul/docs/agentic-mesh/cycle-detection/configure)
-- [Auto-instrumentation for AI agents](/consul/docs/agentic-mesh/observability/auto-instrumentation)
-- [Observability for AI agents](/consul/docs/agentic-mesh/observability)
+- [Trace AI agent model and tool calls](/consul/docs/agentic-mesh/observability/auto-instrumentation)
+- [Observe AI agent traffic](/consul/docs/agentic-mesh/observability)
 - [Govern tool access with the MCP Sidecar](/consul/docs/agentic-mesh/tool-access)
 - [Govern model access with the AI Inference Gateway](/consul/docs/agentic-mesh/model-access)
