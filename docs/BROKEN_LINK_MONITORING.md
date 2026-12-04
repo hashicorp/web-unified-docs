@@ -10,7 +10,6 @@ This repository uses a focused broken link monitoring system that provides visib
 - **Behavior**:
   - PRs never fail due to broken links
   - All broken links shown in PR comments
-  - No Datadog alerts for PR previews
   - Development continues unblocked
 
 ### Production Monitoring (Critical Alerts)
@@ -19,8 +18,6 @@ This repository uses a focused broken link monitoring system that provides visib
 - **Behavior**:
   - Weekly full content scan ((every Monday))
   - Single GitHub issue with latest results (auto-updated)
-  - Production broken links logged to Datadog
-  - Critical alerts for user-facing issues
 
 ### GitHub Issue Integration
 
@@ -79,7 +76,6 @@ A new targeted workflow for teams to check links before migrating products.
 1. **End users** are actually affected by broken links
 2. **Weekly scans** catch issues that impact real usage
 3. **GitHub issues** provide trackable action items
-4. **Datadog alerts** ensure team awareness of user-facing problems
 
 ## Best Practices
 
@@ -93,26 +89,10 @@ A new targeted workflow for teams to check links before migrating products.
 ### For Content Teams
 
 1. **Monitor the weekly GitHub issue** - prioritize fixing user-facing broken links
-2. **Review production Datadog alerts** - respond to issues affecting users
-3. **Update external link policies** - avoid linking to unreliable external sites
-4. **Coordinate with dev team** - ensure critical fixes get prioritized
-
-## Datadog Tags
-
-### Production Tags Only (No PR Noise)
-
-- `environment:production` - Production environment
-- `service:web-unified-docs` - Service name
-- `alert_type:broken_links_production` - Alert type
+2. **Update external link policies** - avoid linking to unreliable external sites
+3. **Coordinate with dev team** - ensure critical fixes get prioritized
 
 ## Monitoring Queries
-
-### Datadog Queries
-
-```
-# Production broken links affecting users
-logs("@dd.tags:environment:production AND @dd.tags:alert_type:broken_links_production")
-```
 
 ### GitHub Issues
 
@@ -129,9 +109,8 @@ label:link-checker-report
 This focused approach provides:
 
 1. **Developer-friendly** - No broken link noise blocking development
-2. **User-focused** - Critical alerts only for production issues
+2. **User-focused** - Weekly production scans track issues that affect users
 3. **Full visibility** - See all broken links in PR comments and weekly issues
-4. **Actionable alerts** - Datadog alerts when users are actually affected
 
 ## Troubleshooting Guide
 
