@@ -206,8 +206,6 @@ Standardizing development environments addresses the following operational chall
 
 - **Eliminate environment-specific bugs:** Applications behave differently across...
 - **Reduce onboarding time:** New team members spend hours...
-
-Vagrant creates and manages portable development environments using virtual machines. You define your environment in a Vagrantfile, a Ruby-based configuration file that specifies the base operating system, installed software, and network settings.
 ```
 
 **Key principle:** Use lists when they improve scannability and clarity. Use prose when explaining, contextualizing, or connecting ideas. Avoid forcing content into lists just for brevity.
