@@ -30,7 +30,6 @@ This file lists all `.mdx` content files organized by pillar.
 - content/well-architected-framework/docs/docs/define-and-automate-processes/define/as-code/security.mdx
 - content/well-architected-framework/docs/docs/define-and-automate-processes/define/as-code/version-control.mdx
 - content/well-architected-framework/docs/docs/define-and-automate-processes/define/centralize-packages.mdx
-- content/well-architected-framework/docs/docs/define-and-automate-processes/define/development-environment.mdx
 - content/well-architected-framework/docs/docs/define-and-automate-processes/define/immutable-infrastructure/containers.mdx
 - content/well-architected-framework/docs/docs/define-and-automate-processes/define/immutable-infrastructure/index.mdx
 - content/well-architected-framework/docs/docs/define-and-automate-processes/define/immutable-infrastructure/virtual-machines.mdx
