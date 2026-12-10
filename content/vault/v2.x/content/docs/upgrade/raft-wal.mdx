@@ -1,87 +1,218 @@
 ---
 layout: docs
-page_title: Upgrade integrated storage to use Raft WAL
+page_title: Upgrade the Raft log store to use Raft WAL
 description: >-
-   Upgrade your Vault storage to use write-ahead with Raft logs
+   Upgrade the Raft log store from BoltDB to write-ahead logging
 # START AUTO GENERATED METADATA, DO NOT EDIT
 created_at: 2026-04-15T00:15:59.000Z
 last_modified: 2026-04-15T00:15:59.000Z
 # END AUTO GENERATED METADATA
 ---
 
-# Upgrade integrated storage to use Raft WAL
+# Upgrade the Raft log store to use Raft WAL
 
 ## Before you start
 
 - **You must be using Vault 1.16+**.
 - **You must be using Raft integrated storage**.
+- **Take a Raft snapshot before upgrading or migrating a node.**
+- The commands below use Linux with systemd and `/opt/vault/data` as an example.
+  Adapt the service commands, paths, and ownership for your environment.
+
+```shell-session
+$ vault operator raft snapshot save pre-upgrade.snap
+```
 
 ## Upgrade to Vault 2.3 or later
 
-Vault 2.3 and later use Raft WAL by default for nodes that start with empty
-storage. Nodes with existing BoltDB data keep using BoltDB until you migrate
-them.
+Vault 2.3 and later use Raft WAL by default when a node starts with an empty
+storage directory. Existing nodes with BoltDB data continue using BoltDB until
+you migrate them. The procedures below change the Raft log store, not Vault's
+stored data or snapshot format.
+
+### Option A: Replace nodes with Autopilot (recommended)
+
+[Autopilot automated upgrades](/vault/docs/enterprise/automated-upgrades) promote
+the new-version nodes and demote the old-version nodes. New Vault 2.3 nodes use
+Raft WAL automatically when their storage directories are empty.
+
+1. Confirm the cluster is healthy and Autopilot upgrade migration is enabled:
+   ```shell-session
+   $ vault operator raft autopilot state
+   $ vault operator raft autopilot get-config
+   ```
+   Confirm the existing voters are healthy and `Disable Upgrade Migration` is
+   `false`.
+1. Provision one new Vault 2.3 node for each existing node. Give each new node
+   an empty storage directory, a unique `node_id`, and `retry_join` entries for
+   the existing nodes. For example:
+   ```hcl
+   storage "raft" {
+     path    = "/opt/vault/data"
+     node_id = "vault-new-1"
+
+     retry_join {
+       leader_api_addr = "https://vault-old-1.example.com:8200"
+     }
+     retry_join {
+       leader_api_addr = "https://vault-old-2.example.com:8200"
+     }
+     retry_join {
+       leader_api_addr = "https://vault-old-3.example.com:8200"
+     }
+   }
+   ```
+   Do not set `log_store`; Vault selects Raft WAL by default for the empty
+   storage directory.
+1. Start and unseal each new node. For a systemd service:
+   ```shell-session
+   $ sudo systemctl start vault
+   $ vault operator unseal
+   ```
+1. Monitor Autopilot until the upgrade status is `await-server-removal`:
+   ```shell-session
+   $ vault operator raft autopilot state
+   ```
+   Before removing old nodes, confirm the new nodes are healthy voters and a
+   new node is the leader. If the status remains `await-new-voters`, stop and
+   investigate.
+1. Remove the old nodes one at a time, then stop each old node's Vault service:
+   ```shell-session
+   $ vault operator raft remove-peer <old_node_id>
+   $ sudo systemctl stop vault
+   ```
+1. Confirm that only the new nodes remain and that they are voters:
+   ```shell-session
+   $ vault operator raft list-peers
+   ```
+
+### Option B: Upgrade nodes in place
+
+For an in-place upgrade, upgrade every node to Vault 2.3 before changing any
+node's log store. Keep the existing storage directory during the version
+upgrade. Existing `raft.db` files cause Vault to continue using BoltDB; the
+startup warning about this is expected until you migrate the node in Step 2.
+
+#### Step 1: Upgrade the Vault version
+
+1. Check and record the current Autopilot upgrade migration setting:
+   ```shell-session
+   $ vault operator raft autopilot get-config
+   ```
+1. If `Disable Upgrade Migration` is `false`, disable it for the in-place
+   version upgrade:
+   ```shell-session
+   $ vault operator raft autopilot set-config -disable-upgrade-migration=true
+   ```
+   If it was already `true`, leave it unchanged.
+1. On one follower, stop Vault, [install Vault 2.3](/vault/docs/get-vault) over
+   the existing installation, and start Vault again. Keep the existing storage
+   directory. Unseal the node if required:
+   ```shell-session
+   $ sudo systemctl stop vault
+   ```
+   Install Vault 2.3 using the method for your platform, then start and unseal
+   the node:
+   ```shell-session
+   $ sudo systemctl start vault
+   $ vault operator unseal
+   $ vault status | grep Version
+   ```
+1. Confirm the node is healthy and remains a voter before upgrading the next
+   follower:
+   ```shell-session
+   $ vault operator raft autopilot state
+   $ vault operator raft list-peers
+   ```
+1. After upgrading all followers, step down the leader and upgrade it using the
+   same process:
+   ```shell-session
+   $ vault operator step-down
+   ```
+1. Confirm all nodes run Vault 2.3 and are healthy voters. If you changed the
+   Autopilot upgrade migration setting above, restore its original value:
+   ```shell-session
+   $ vault operator raft autopilot set-config -disable-upgrade-migration=false
+   ```
+
+#### Step 2: Switch the log store to Raft WAL
+
+Start this step only after every node runs Vault 2.3 and is a healthy voter.
+Switch followers first and the leader last.
 
 <Warning>
 
-Do not migrate a node to Raft WAL while the cluster runs mixed Vault versions.
-With autopilot upgrade migration enabled (the default in Vault Enterprise),
-autopilot keeps the new node as a non-voter, and stopping another node can
-cause the cluster to lose quorum.
+Switching a node's log store requires an empty storage directory. The node
+rejoins the cluster after its data directory is replaced. Do not do this during
+the mixed-version part of an in-place upgrade: Autopilot can keep the rejoining
+node as a non-voter, and stopping another node can cause the cluster to lose
+quorum.
 
 </Warning>
 
-### Option 1: Autopilot automated upgrade (recommended)
+1. Take a new snapshot before starting the log-store migration:
+   ```shell-session
+   $ vault operator raft snapshot save pre-wal.snap
+   ```
+1. Record the follower's current Raft node ID:
+   ```shell-session
+   $ vault operator raft list-peers
+   ```
+1. Stop Vault, move the node's storage directory aside, and create an empty
+   directory with the Vault service account's ownership and permissions. Keep
+   the old directory for rollback:
+   ```shell-session
+   $ sudo systemctl stop vault
+   $ sudo mv /opt/vault/data /opt/vault/data.boltdb
+   $ sudo install -d -o vault -g vault -m 0750 /opt/vault/data
+   ```
+1. In the `storage "raft"` stanza, set `log_store = "raft_wal"`. Make sure
+   `retry_join` is configured to reach the other nodes. If you set `node_id`
+   explicitly, change it to a new unique value; if you omit it, Vault generates
+   a new ID. You can also enable the Raft log verifier:
+   ```hcl
+   node_id                   = "vault-node-1-wal"
+   log_store                 = "raft_wal"
+   raft_log_verifier_enabled = "true"
+   ```
+1. Start and unseal the node:
+   ```shell-session
+   $ sudo systemctl start vault
+   $ vault operator unseal
+   ```
+1. Wait until the node rejoins as a healthy voter, then compare its current ID
+   with the ID you recorded. If it has a new ID, remove the old peer:
+   ```shell-session
+   $ vault operator raft autopilot state
+   $ vault operator raft list-peers
+   $ vault operator raft remove-peer <old_node_id>
+   ```
+1. Confirm that `wal/` exists and `raft.db` does not. Check the Vault logs for
+   an `existing raft.db detected` warning; that warning indicates the old
+   directory is still in use:
+   ```shell-session
+   $ ls /opt/vault/data/raft/
+   ```
+1. Monitor the follower before repeating these steps on the next node. Switch
+   the leader last, after stepping it down.
 
-[Autopilot automated upgrades](/vault/docs/enterprise/automated-upgrades)
-handle the migration for you:
+## Migrate to Raft WAL on Vault 1.16 through 2.2
 
-1. Take a snapshot.
-1. Add one new Vault 2.3 node, with empty storage and `retry_join`, for each
-   existing node. The new nodes use Raft WAL automatically.
-1. Wait for `vault operator raft autopilot state` to report
-   `await-server-removal`.
-1. Remove each old node with `vault operator raft remove-peer <node_id>`, then
-   stop it.
+On Vault 1.16 through 2.2, configure `raft_wal = true` instead of
+`log_store = "raft_wal"`. Migrate one follower at a time and migrate the leader
+last.
 
-### Option 2: In-place upgrade
-
-1. Take a snapshot.
-1. Disable autopilot upgrade migration:
-   `vault operator raft autopilot set-config -disable-upgrade-migration=true`.
-1. Upgrade the Vault binary one node at a time, followers first. Keep the
-   existing storage directory. Wait for each node to be a healthy voter before
-   continuing. Step down the leader before you upgrade it.
-1. Re-enable upgrade migration:
-   `vault operator raft autopilot set-config -disable-upgrade-migration=false`.
-1. Migrate each node to Raft WAL with the steps below. After each node rejoins
-   with a new node ID, remove its old ID with
-   `vault operator raft remove-peer <old_node_id>`.
-
-## Step 1: Migrate a single node
-
-1. Take a snapshot of the current node state. Snapshots are completely separate
-   from log storage, so the subsequent steps will not affect the snapshot.
-1. Gracefully shut down the Vault process.
-1. Rename the existing Vault storage directory. For example, if your current
-   storage path is `/opt/vault/data`, rename it to `/opt/vault/data.boltdb`.
-1. Update the `storage` stanza in your Vault config file:
-   - Set `log_store = "raft_wal"` on Vault 2.3 and later, or
-     `raft_wal = true` on earlier versions.
-   - Set `raft_log_verifier_enabled = "true"`.
-   - Set `raft_log_verification_interval = "<TIME>"` if the default (`1m`) is
-     not optimal. The verification interval must be `10s` or more.
-1. Restart the Vault process.
-1. Monitor the node until it syncs with the cluster leader.
-
-## Step 2: Verify and repeat
-
-1. Observe and monitor your logging metrics and the verification log output on
-   the upgraded nodes for 3 &ndash; 7 days, depending on how much traffic the
-   node normally receives.
-1. Continue updating follower nodes one-by-one.
-1. Only migrate the cluster leader once the other nodes have upgraded
-   successfully.
+1. Take a snapshot. Snapshots are separate from Raft log storage and are not
+   affected by the following steps.
+1. Gracefully shut down Vault and rename the existing storage directory. For
+   example, rename `/opt/vault/data` to `/opt/vault/data.boltdb`.
+1. In the `storage "raft"` stanza, set `raft_wal = true`. You can also set
+   `raft_log_verifier_enabled = "true"`. If you change
+   `raft_log_verification_interval`, it must be `10s` or more.
+1. Restart Vault and monitor the node until it synchronizes with the cluster
+   leader.
+1. Observe logging metrics and verification log output for 3–7 days, then
+   continue with the next follower. Migrate the leader last.
 
 ## Troubleshooting
 
