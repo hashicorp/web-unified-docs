@@ -1,7 +1,8 @@
 # Authoring content
 
-Guidance for writing and editing pages under `content/`. All of it lives in
-`docs/` and is the source of truth for humans and agents alike. **Read those
+Guidance for any change under `content/`: pages, images and diagrams,
+navigation data, and redirects. All of it lives in `docs/` and is the source of
+truth for humans and agents alike. **Read those
 files rather than relying on recall** — they change, and this page can drift
 from them.
 
@@ -14,6 +15,7 @@ from them.
 | What template do I copy? | [docs/content-guide/templates/](../docs/content-guide/templates/README.md) |
 | How do I name the file, folder, and nav label? | [docs/content-guide/indexing.md](../docs/content-guide/indexing.md) |
 | How do I word and format it? | [docs/style-guide/index.md](../docs/style-guide/index.md), starting with [top-12.md](../docs/style-guide/top-12.md) |
+| How do I add, update, or rebuild a diagram or screenshot? | [docs/content-guide/content-types/visual-aids.md](../docs/content-guide/content-types/visual-aids.md) |
 | How do I add the page and its sidebar entry? | [docs/content-guide/create-new-page.md](../docs/content-guide/create-new-page.md) |
 | I am moving or renaming a page | [docs/content-guide/redirects.md](../docs/content-guide/redirects.md) |
 
@@ -49,6 +51,34 @@ If the person still wants one pull request, write it, but organize it for
 review: one commit per product or section, and a description that tells each
 reviewer which commit is theirs.
 
+## Write for engineers who skim
+
+Readers are software engineers who skim and want the answer fast. Apply these
+rules when you create or revise content.
+
+- Lead with the point. Put the key takeaway or action first and context after.
+- Be concise. Cut filler and hedging.
+- Keep sentences short with one idea per sentence.
+- Keep paragraphs to one to three sentences.
+- Prefer scannable structure over long prose.
+- Use lists for three or more parallel items and tables for items with shared
+  attributes. Keep list items short.
+- Use short, descriptive headings and front-load the important words. Write
+  headings as phrases, not full sentences.
+- Put steps in numbered lists with one action per step.
+- Remove content that does not help the reader act or understand, such as
+  intros that restate the heading, repeated points, or a sentence after a code
+  example that restates what the example does.
+
+**Never drop required technical details, warnings, or accuracy to be shorter.**
+
+The [style guide](../docs/style-guide/index.md) and the product-specific
+templates take precedence on structure and terminology when they conflict with
+these rules. Examples for each rule are in
+[content-organization.md](../docs/style-guide/general/content-organization.md),
+[language.md](../docs/style-guide/general/language.md), and
+[titles-and-headings.md](../docs/style-guide/general/titles-and-headings.md).
+
 ## Mechanics that are easy to get wrong
 
 - **Do not write the date metadata block.** `created_at` and `last_modified` are
@@ -58,6 +88,17 @@ reviewer which commit is theirs.
   product's `*-nav-data.json`.
 - **Moving or renaming a page needs a redirect**, and some products need more
   than one.
+- **A diagram is more than its PNGs.** A diagram's `_light` and `_dark` PNGs in
+  the version's `img` directory are exports of SVG sources in the version's
+  `diagram-sources` directory. When you create, update, or rebuild a diagram,
+  edit the SVG sources — or create them if they do not exist yet — and commit
+  them with the PNGs, even if the request only names the PNGs. Refer to
+  [Commit the diagram
+  sources](../docs/content-guide/content-types/visual-aids.md#commit-the-diagram-sources).
+- **Always use HTML comment syntax**, `<!-- ... -->`, for every comment you
+  create in an MDX file, including TODOs and notes to maintainers. Never use
+  `{/* ... */}`. The dev portal renders that syntax as
+  visible text on the published page.
 
 ## Product-local instructions
 
