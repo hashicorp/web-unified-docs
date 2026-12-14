@@ -58,7 +58,9 @@ All four workflow files, and the `copy-cloud-docs-for-tfe` action itself, are
 mirrored into `hashicorp/web-unified-docs-internal`. The two
 release notes workflows only function when run from that internal
 repository. Refer to [the release workflows section](#the-release-workflows) for the
-trigger and repository requirements of each.
+trigger and repository requirements of each. Refer to [Repository sources for
+workflows and scripts](#repository-sources-for-workflows-and-scripts) for which
+repository each workflow and script reads from and writes to.
 
 Because a milestone or major release moves through several branches and PRs,
 the following artifacts appear over the course of a cycle:
@@ -301,7 +303,8 @@ The workflow has two jobs:
    `hashicorp/web-unified-docs-internal/.github/workflows/sync-docs-for-tfe.yml@main`
    as a reusable workflow, explicitly the internal repository's copy of Sync
    Cloud Docs For TFE, regardless of which repository this workflow itself runs
-   from. This performs one last refresh of `HCPTF-diff/<version>` and confirms
+   from. This pins only the workflow file. Its checkouts and pushes use the
+   repository that started the run. This performs one last refresh of `HCPTF-diff/<version>` and confirms
    the release branches exist.
 1. **`release-notes`** (needs `sync-docs`) checks out `tfe-release/<version>` and runs the changelog scripts in
    [`scripts/tfe-releases/ci`](../../../scripts/tfe-releases/ci):
@@ -314,7 +317,10 @@ The workflow has two jobs:
      runs `changelog.rb` to append the aggregated changelog entries from
      those cloned repos (comparing `last-release-tag` to `release-branch`),
      and commits the result to a new `docs-tfe-releases/<version>` branch
-     created off `tfe-release/<version>`.
+     created off `tfe-release/<version>`. `changelog.rb` reads its repository
+     list from [`scripts/tfe-releases/app_repos.yaml`](../../../scripts/tfe-releases/app_repos.yaml),
+     not `tfe-releases-repos.yaml`. When you add or remove a service
+     repository, update both files.
    - `create-pull-request.sh` gathers contributors with `contributors.rb`,
      fills in the PR body template, and opens **PR 3**, a draft PR also
      titled `TFE Release <version>`, from `docs-tfe-releases/<version>` into
@@ -376,6 +382,56 @@ flowchart TD
     P6 --> P7["Slack notification"]
 ```
 
+## Repository sources for workflows and scripts
+
+The TFE release workflows, the `copy-cloud-docs-for-tfe` action, and the
+`scripts/tfe-releases` scripts are identical in `hashicorp/web-unified-docs`
+and `hashicorp/web-unified-docs-internal`.
+
+No `actions/checkout` step in these workflows sets a `repository` input.
+Every checkout pulls from the repository that runs the workflow. A checkout
+with no `ref` input uses the ref the run started from, which is normally
+`main`. Only these places name a specific repository.
+
+- Create TFE Release Notes calls the internal repository's copy of
+  `sync-docs-for-tfe.yml`. This pins the workflow file only. Its checkouts
+  still pull from the repository that started the run.
+- Both release notes workflows include a step that fails unless the run is in
+  `hashicorp/web-unified-docs-internal`.
+- The repo-sync workflows pull from the other docs repository by design.
+
+Repo sync copies only `main` between the two repositories. The
+`tfe-release/<version>`, `HCPTF-diff/<version>`, and
+`docs-tfe-releases/<version>` branches stay in the repository that created
+them.
+
+> [!IMPORTANT]
+> Run every TFE release workflow from `web-unified-docs-internal`. The release
+> notes workflows require the internal repository, and Create TFE Release
+> Notes looks for the release branches in the repository it runs in. If you
+> run Copy Cloud Docs for TFE or Sync Cloud Docs for TFE from
+> `web-unified-docs`, their branches and PRs land in the public repository,
+> and Create TFE Release Notes cannot use them. If you start Create TFE
+> Release Notes from `web-unified-docs`, its `sync-docs` job runs before the
+> repository check. When the release branches exist in the public repository,
+> that job pushes to the public `HCPTF-diff/<version>` branch before the
+> `release-notes` job fails.
+
+| Workflow or script | Runs successfully in | Pulls docs content from | Writes branches and PRs to | Notes |
+| --- | --- | --- | --- | --- |
+| [`copy-cloud-docs-for-tfe.yml`](../../../.github/workflows/copy-cloud-docs-for-tfe.yml) | Either repository | The running repository's starting ref, normally `main`, then `tfe-release/<version>` | The running repository | Has no repository guard. |
+| [`sync-docs-for-tfe.yml`](../../../.github/workflows/sync-docs-for-tfe.yml) | Either repository | The running repository's starting ref, normally `main`, then `HCPTF-diff/<version>` | The running repository | Has no repository guard. Uses `git ls-remote origin` to confirm the release branches exist. Pushes to `HCPTF-diff/<version>` and opens no PR. |
+| [`create-tfe-release-notes.yml`](../../../.github/workflows/create-tfe-release-notes.yml) `sync-docs` job | Either repository, but the next job requires internal | The running repository | The running repository | Calls `hashicorp/web-unified-docs-internal/.github/workflows/sync-docs-for-tfe.yml@main` as a reusable workflow. |
+| [`create-tfe-release-notes.yml`](../../../.github/workflows/create-tfe-release-notes.yml) `release-notes` job | `web-unified-docs-internal` only | Internal `tfe-release/<version>` | Internal | Fails unless `github.repository` is `hashicorp/web-unified-docs-internal`. The step named "Checkout web-unified-docs repository" checks out the internal repository. |
+| [`create-tfe-release-notes-patch.yml`](../../../.github/workflows/create-tfe-release-notes-patch.yml) | `web-unified-docs-internal` only | Internal `main` | Internal | Uses the same repository guard and the same checkout step name as Create TFE Release Notes. |
+| [`copy-cloud-docs-for-tfe`](../../../.github/actions/copy-cloud-docs-for-tfe) action | Inside the calling workflow | The local `source_path` checkout | The local `target_path` checkout | Reads `app/api/versionMetadata.json` from `source_path`. Has no repository awareness. |
+| [`clone-service-repos.sh`](../../../scripts/tfe-releases/ci/clone-service-repos.sh) | Inside the release notes jobs | The 14 TFE service repositories listed in [`tfe-releases-repos.yaml`](../../../scripts/tfe-releases/tfe-releases-repos.yaml) | Nothing | Does not pull from either docs repository. |
+| [`execute-changelog-script.sh`](../../../scripts/tfe-releases/ci/execute-changelog-script.sh), `changelog.rb`, and `get_github_prs.rb` | Inside the release notes jobs | The release notes template in the local checkout, git history of the cloned service repositories, and PR data from the GitHub API | `docs-tfe-releases/<version>` on `origin`, which is internal | Reads the repository list from `app_repos.yaml`. Keep it in step with `tfe-releases-repos.yaml`. Skips the commit and push in dev mode. |
+| [`create-pull-request.sh`](../../../scripts/tfe-releases/ci/create-pull-request.sh) and `contributors.rb` | Inside the release notes jobs | The local release notes file and PR template | A PR in internal | Targets `tfe-release/<version>`, or `main` for a patch release. Prints the PR body instead of opening a PR in dev mode. |
+| [`yaml-to-json.sh`](../../../scripts/tfe-releases/lib/yaml-to-json.sh) | Inside the release notes jobs | Local YAML | Local JSON | Does not use a repository. |
+| [`trigger-repo-sync.yml`](../../../.github/workflows/trigger-repo-sync.yml) | Either repository, on push to `main` | Nothing | A `repository_dispatch` event in the other docs repository | Runs on every push to `main`, including the PR 1 merge on release day. |
+| [`repo-sync.yml`](../../../.github/workflows/repo-sync.yml) | Either repository | The other docs repository's `main` | A `repo-sync` branch and PR in the running repository | Merges the PR into `main`. On a merge conflict, it closes the PR and fails the run. The only workflow that pulls from the other docs repository. |
+
 ## Authoring during a release cycle
 
 ### Get the release date
@@ -405,7 +461,8 @@ syntax](#exclusion-tag-syntax) for details.
 > [!IMPORTANT]
 > Copy Cloud Docs for TFE creates the new version folder so that authors
 > can implement new content in the correct place. The workflow also populates the new folder
-> with a copy of the HCP Terraform docs on `main` from the public repo.
+> with a copy of the HCP Terraform docs on `main` from the repository that
+> runs the workflow, which must be `web-unified-docs-internal`.
 >
 > Do not run Copy Cloud Docs for TFE too early in the cycle. Content merged to `main`
 > after Copy Cloud Docs for TFE runs will not be copied to the upcoming Enterprise folder until Sync
@@ -484,8 +541,9 @@ Verify that the new version and related changes appear on the website.
 
 1. The release engineer checks the `#proj-tfe-releases` Slack channel for the
    release date.
-1. The release engineer runs **Copy Cloud Docs for TFE** (`workflow_dispatch`,
-   `version` input). This creates the `tfe-release/<version>` and
+1. The release engineer runs **Copy Cloud Docs for TFE** from
+   `web-unified-docs-internal` (`workflow_dispatch`, `version` input). This
+   creates the `tfe-release/<version>` and
    `HCPTF-diff/<version>` branches, opens PR 1 (`tfe-release/<version>` →
    `main`) and PR 2 (`HCPTF-diff/<version>` → `tfe-release/<version>`), and
    links PR 2 from PR 1's body.
@@ -493,7 +551,7 @@ Verify that the new version and related changes appear on the website.
    using one of the options in [Prepare for app
    deadline](#prepare-for-app-deadline).
 1. As needed before the deadline, the release engineer runs **Sync Cloud Docs
-   For TFE** to refresh `HCPTF-diff/<version>` with the latest
+   For TFE** from `web-unified-docs-internal` to refresh `HCPTF-diff/<version>` with the latest
    `content/terraform-docs-common` changes and the latest TFE version folder.
    If PR 2 is already merged, the release engineer opens a new PR from
    `HCPTF-diff/<version>` into `tfe-release/<version>`.
