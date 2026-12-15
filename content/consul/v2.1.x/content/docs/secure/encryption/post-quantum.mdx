@@ -37,7 +37,8 @@ These settings do not enable TLS on plaintext interfaces, change gossip encrypti
 
 Before you begin, you need:
 
-- Consul 2.1 or later.
+- Consul 2.1 or later. Before you set mesh `ECDHCurves`, upgrade every server in every WAN-federated datacenter to Consul 2.1.0 or later. Consul rejects the write while any alive or failed server runs an older version, because older servers drop the field when they store or replicate the entry.
+- Consul 2.1.0 or later on client agents that manage sidecar proxies or gateways. These agents render the Envoy configuration for their local proxies, and older agents ignore mesh post-quantum settings. Refer to [Find agents that ignore mesh settings](#find-agents-that-ignore-mesh-settings).
 - A functioning TLS-enabled deployment. Refer to [Manage agent mTLS encryption](/consul/docs/secure/encryption/tls/mtls) and [Secure service mesh](/consul/docs/secure-mesh) for initial setup.
 - TLS 1.3 support on every peer that must connect after you raise the minimum version.
 - Envoy builds whose TLS provider recognizes `X25519MLKEM768`, including the Envoy bundled in Consul Dataplane. Check [Consul and Envoy compatibility](/consul/docs/reference/proxy/envoy) in addition to hybrid-group support. An ordinarily compatible Envoy version is not sufficient evidence of hybrid support.
@@ -64,7 +65,7 @@ Successful negotiation in a FIPS build does not establish that the configuration
 Set both incoming and outgoing policy so that both ends of mesh connections can negotiate the intended group.
 
 1. Read the complete, authoritative mesh configuration for your target datacenter and, for Consul Enterprise, admin partition. Preserve unrelated settings.
-1. Set the incoming and outgoing minimum and maximum versions to TLS 1.3. Consul does not automatically raise an unspecified maximum version; Envoy's upstream maximum can otherwise default to TLS 1.2.
+1. Set the incoming and outgoing minimum and maximum versions to TLS 1.3. When the minimum is TLS 1.3 and the maximum is unset or `TLS_AUTO`, Consul sets the Envoy maximum to TLS 1.3. Setting the maximum explicitly records your intended policy.
 1. Set both group lists to `X25519MLKEM768` and `X25519`. Remove explicit TLS 1.2 `CipherSuites` settings from directions whose minimum you raise to TLS 1.3.
 1. Apply the complete updated definition through its existing owner. Use the [safe mesh update procedure](/consul/docs/secure/encryption/migrate-post-quantum#enable-mesh-key-exchange) for CLI-managed or Kubernetes-managed configuration.
 
@@ -133,7 +134,24 @@ spec:
 
 </CodeTabs>
 
-With a minimum of TLS 1.3, an omitted or empty mesh group list automatically selects `["X25519MLKEM768", "X25519"]`. Setting only the maximum to TLS 1.3 does not trigger this default. Explicit lists make your intended policy clear and provide a reliable way to [roll back to classical groups](/consul/docs/secure/encryption/rollback-post-quantum).
+With a minimum of TLS 1.3, an omitted or empty mesh group list automatically selects `["X25519MLKEM768", "X25519", "P-256"]`. The hybrid group is preferred, and the classical `X25519` and `P-256` groups let peers that do not support the hybrid group connect. Setting only the maximum to TLS 1.3 does not trigger this default. Explicit lists make your intended policy clear and provide a reliable way to [roll back to classical groups](/consul/docs/secure/encryption/rollback-post-quantum).
+
+### Include P-256 when TLS 1.2 is allowed
+
+Consul service mesh leaf certificates use ECDSA P-256 keys, regardless of the CA key type. In a TLS 1.2 handshake, a peer accepts an ECDSA certificate only when it offered that certificate's curve, so a group list without `P-256` fails with `WRONG_CURVE`.
+
+When the minimum version in a direction is anything other than `TLSv1_3`, TLS 1.2 can be negotiated. In that case:
+
+- Consul rejects a mesh write whose `TLS.Outgoing.ECDHCurves` list is new or changed and does not include `P-256`. To resolve the error, add `P-256` to the list, or set both `TLSMinVersion` and `TLSMaxVersion` to `TLSv1_3`.
+- Consul logs a warning instead of rejecting the write for an incoming list without `P-256` and for an outgoing list that is unchanged from the stored entry. Entries in `config_entries.bootstrap` also produce a warning.
+
+The mesh examples on this page set both bounds to TLS 1.3, so they do not need `P-256`.
+
+### Find agents that ignore mesh settings
+
+Client agents older than 2.1.0 render the Envoy configuration for their sidecar proxies and gateways without mesh post-quantum settings. Those proxies keep their previous TLS settings until you upgrade the agent. Proxies that run with Consul Dataplane receive their configuration from the servers.
+
+A mesh configuration entry enables post-quantum settings when it sets `ECDHCurves` or a `TLSv1_3` minimum in either direction. When you write such an entry, Consul does not block the write. Instead, the server logs a warning that names up to 10 agents in the entry's admin partition that run a version older than 2.1.0. The leader also reports the number of these agents in each partition in the [`consul.mesh.pqc_outdated_agents`](/consul/docs/reference/agent/telemetry#mesh-tls-metrics) gauge every minute. Upgrade the reported agents until the gauge reports `0`.
 
 Refer to the [`mesh` configuration entry reference](/consul/docs/reference/config-entry/mesh) for field details.
 
@@ -189,7 +207,7 @@ server:
 
 `server.extraConfig` overrides earlier agent configuration. Inspect the resulting configuration, including protocol-specific settings. Do not add `client.extraConfig` to a Consul Dataplane deployment that does not run client agents.
 
-When a protocol inherits no explicit groups and has an effective minimum of TLS 1.3, Consul selects the hybrid-plus-X25519 pair. An explicit empty protocol string can instead leave group selection to Go's TLS defaults. Neither deleting the field nor setting it to an empty string reliably disables hybrid key exchange.
+When a protocol inherits no explicit groups and has an effective minimum of TLS 1.3, Consul selects `X25519MLKEM768,X25519,P-256`. An explicit empty protocol string can instead leave group selection to Go's TLS defaults. Neither deleting the field nor setting it to an empty string reliably disables hybrid key exchange.
 
 Refer to the [agent TLS reference](/consul/docs/reference/agent/configuration-file/tls) for inheritance and protocol-specific settings.
 
@@ -250,6 +268,9 @@ Use the failure location to distinguish policy problems from certificate or appl
 | --- | --- | --- |
 | Envoy rejects an update containing `X25519MLKEM768` | The proxy's TLS provider does not recognize the group. | Use a compatible build or apply an explicit classical list. Adding `X25519` fallback does not make an unknown group parseable. |
 | TLS configuration is rejected | Incompatible minimum/maximum versions, explicit TLS 1.2 cipher suites with a TLS 1.3 minimum, or a misspelled group. | Check both directions or protocol stanzas against the reference. Set mesh minimum and maximum explicitly. |
+| A mesh write fails with `ecdh_curves must include "P-256" when TLS 1.2 can be negotiated` | The outgoing group list omits `P-256`, and the outgoing minimum allows TLS 1.2. | Add `P-256` to the list, or set both outgoing bounds to `TLSv1_3`. Refer to [Include P-256 when TLS 1.2 is allowed](#include-p-256-when-tls-1-2-is-allowed). |
+| A mesh write that sets `ECDHCurves` fails with `all servers in every datacenter must run Consul 2.1.0 or later` | A server in a WAN-federated datacenter runs a version older than 2.1.0. Failed servers count because they can rejoin. | Upgrade the listed servers. Remove a failed server that does not return with [`consul force-leave`](/consul/commands/force-leave). |
+| Proxies on some nodes keep their previous TLS settings | The local client agent runs a version older than 2.1.0. | Upgrade the agents named in the server warning, and monitor [`consul.mesh.pqc_outdated_agents`](/consul/docs/reference/agent/telemetry#mesh-tls-metrics). |
 | Traffic succeeds but negotiates `X25519` | Classical fallback, an override, or a peer without hybrid support. | Inspect both endpoints and active settings; confirm the group on new handshakes. |
 | A `Mesh` resource rejects or loses `ecdhCurves` | The installed CRD or controller lacks the field. | Upgrade the compatible Kubernetes components and verify the schema before applying the manifest. |
 | Agent defaults appear ineffective | A protocol-specific override, an explicit empty string, or an existing connection. | Inspect all effective protocol settings and test new handshakes after reload or rollout. |
