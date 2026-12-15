@@ -512,7 +512,7 @@ The following example contains several style guide issues, including applying th
 ## Dependency provisioners
 
 <Tip title="Warning">
-Advanced Topic! Dependency provisioners are an advanced topic. If you are just getting started with Vagrant, you can safely skip this.
+Advanced Topic! Dependency provisioners are an advanced topic. If you are just getting started, you can safely skip this.
 </Tip>
 ```
 ---
