@@ -1,0 +1,295 @@
+---
+layout: docs
+page_title: Agent onboarding
+description: >-
+  Learn how agent onboarding imports agents from an external provider registry
+  into the Vault agent registry and keeps their registrations, policies, and
+  group memberships in sync with the provider.
+---
+
+# Agent onboarding
+
+@include 'alerts/enterprise-only.mdx'
+
+@include 'alerts/beta.mdx'
+
+Agent onboarding imports agents from an external provider registry into the
+Vault [agent registry](/vault/ai/iam/concepts/agent-registry) and keeps them in
+sync with the provider. Instead of manually registering each agent, you can automate agent registration by defining which agents are imported from the provider and associated Vault policies. You can define multiple providers but each agent can only be associated with specific provider.
+
+With the `aws` provider type, Vault imports agents that run on Amazon Bedrock
+AgentCore Runtime. Agent Onboarding feature requires Vault Enterprise 2.3.0 or
+later.
+
+## How agent onboarding works
+
+Agent onboarding uses the following components:
+
+Component             | Description
+--------------------- | -----------
+Provider config       | Configuration settings for establishing connection and synchronizing agent import from provider.
+Cohort                | Selects which agents of a provider config to import, and sets the policies of those agents.
+Cohort group          | The cohort group is an identity group for each cohort that defines the policies for agents in the cohort.
+Imported registration | Read-only agent registry record that Vault creates and updates for each imported agent.
+
+To set up agent onboarding, you create a provider config, add one or more
+cohorts to it, and then enable it. Provider configs are disabled by default, so
+you can define cohorts before Vault imports any agents. Refer to
+[Onboarding workflow](/vault/api-docs/secret/agent-registry/onboard#onboarding-workflow)
+for the API requests.
+
+After you enable a provider config, Vault syncs it on a schedule. During each
+sync, Vault completes the following actions:
+
+1. Lists the agents in the provider registry and reads the details of each
+   agent.
+1. Matches each agent against the cohorts of the provider config.
+1. Creates an entity and a registration for each new agent that matches exactly
+   one cohort.
+1. Updates the registrations of agents that the provider config imported in
+   earlier syncs, including agents that are no longer in the provider registry.
+1. Sets the members of each cohort group to the entities of the agents that
+   match the cohort.
+1. Records the result of the sync in the sync status of the provider config.
+
+Refer to
+[Read sync status](/vault/api-docs/secret/agent-registry/onboard#read-sync-status)
+for the information that the sync status includes.
+
+## Provider configs
+
+A provider config stores the credentials that Vault uses for connecting to a specific provider, and the settings that control syncing. The
+`enabled` parameter turns syncing on and off, and the `sync_frequency`
+parameter sets how often Vault syncs.
+
+Provider configs and their cohorts belong to the namespace where you create
+them. Vault creates the cohort groups, entities, and registrations of a
+provider config in the same namespace.
+
+For the `aws` provider type, each provider config imports agents from
+one AWS account and region. To import agents from more than one account or
+region, create a provider config for each. Vault authenticates to AWS with
+static credentials, workload identity federation (WIF), or the AWS default
+credential chain of the Vault server.
+
+Refer to
+[AWS parameters](/vault/api-docs/secret/agent-registry/onboard#aws-parameters)
+for the parameters of each authentication method and the AWS permissions that
+Vault needs.
+
+## Cohorts
+
+A cohort selects which agents of a provider config to import, and sets the
+policies of the agents that it imports. Vault imports only agents that match a
+cohort, so a provider config needs at least one cohort.
+
+### Cohort matching
+
+Each cohort selects agents with binding parameters. An agent matches a cohort
+when the agent matches every binding parameter of the cohort. For the `aws`
+provider type, cohorts match agents by the Amazon Resource Name (ARN) of their
+IAM role, by their tags, or by both.
+
+Vault imports an agent only if the agent identity (ARN/Tags) matches the configuration defined in the cohort of the provider. The import behavior is shown below:
+
+Cohorts matched | Result
+--------------- | ------
+None            | Vault does not import the agent. An agent that Vault already imported gets the `NO_COHORT` sync status.
+One             | Vault imports the agent into the cohort.
+More than one   | Vault does not import the agent and logs a warning. An agent that Vault already imported gets the `NO_COHORT` sync status.
+
+We recommend that you design cohorts that do not overlap, so that each agent
+matches at most one cohort. An imported agent gets its policies from one
+cohort. When an agent matches more than one cohort, Vault does not choose which
+cohort's policies to apply, so the agent cannot authenticate.
+
+Overlaps also affect agents that Vault already imported. For example, when you
+add a cohort that matches some of the agents in an existing cohort, the next
+sync sets the sync status of those agents to `NO_COHORT` and removes them from
+the group of the existing cohort. The agents cannot authenticate until you
+remove the overlap and a later sync matches each agent to exactly one cohort.
+
+Refer to
+[AWS binding parameters](/vault/api-docs/secret/agent-registry/onboard#aws-binding-parameters)
+for the matching rules of each binding parameter.
+
+### Cohort policies
+
+Each cohort sets two types of policies for the agents that it imports:
+
+Cohort parameter   | Policy type                                                                         | Vault evaluates the policies when
+------------------ | ----------------------------------------------------------------------------------- | ---------------------------------
+`group_policies`   | Access control list (ACL) policies that the cohort group grants to the agents.      | The agent acts as itself.
+`ceiling_policies` | On-behalf-of (OBO) ceiling policies that limit the maximum access of the agents.    | The agent acts on behalf of another identity.
+
+When an imported agent makes a request with an OAuth JSON Web Token (JWT),
+Vault applies the `ceiling_policies` and `optional_authorization_details` of
+its cohort, instead of the values on the registration of the agent. Unless you
+set `no_default_ceiling_policy` on the cohort, Vault adds the `default` and
+`default-ceiling` policies to the ceiling policies of the cohort.
+
+Refer to
+[Ceiling policies compared to ACL policies](/vault/ai/iam/concepts/agent-registry#ceiling-policies-compared-to-acl-policies)
+for how Vault evaluates each policy type.
+
+## Cohort groups
+
+Each cohort owns an internal identity group in the namespace of its provider
+config. Vault names the group `<provider config name>-<cohort name>`. For
+example, the `support-agents` cohort of the `aws-prod` provider config owns the
+`aws-prod-support-agents` group.
+
+Vault manages the group for the cohort:
+
+- Vault creates the group when you create the cohort. When another group in
+  the namespace already uses the name, Vault rejects the cohort.
+- Vault sets the policies of the group to the `group_policies` of the cohort,
+  and updates them when you update the cohort.
+- During each sync, Vault sets the member entities of the group to the entities
+  of the agents that match the cohort.
+- Vault deletes the group when you delete the cohort.
+
+Because the cohort owns the group, the identity API rejects requests that
+change what the cohort manages. You cannot make the following changes to a
+cohort group:
+
+- Change the name, policies, member entities, or member groups of the group.
+- Add the group to, or remove it from, the member groups of another group.
+- Delete the group while its cohort exists.
+
+To change the policies of a cohort group, update the `group_policies` of the
+cohort. Read responses for a cohort group include the `agent_registry_cohort`
+field, which identifies the cohort that owns the group. Refer to
+[Agent registry cohort groups](/vault/api-docs/secret/identity/group#agent-registry-cohort-groups)
+for an example response.
+
+## Imported agents
+
+When Vault imports an agent, Vault creates an entity and an agent registry
+record, also called a registration, in the namespace of the provider config:
+
+- The entity has no policies or aliases. The agent receives ACL policies
+  through its cohort group.
+- The `display_name` of the registration has the format
+  `<agent name>-<provider type>-<provider config name>`, such as
+  `support_agent-aws-aws-prod`. When another registration in the namespace
+  already uses the name, Vault adds a numeric suffix, such as `-2`.
+- The `external_id` of the registration identifies the agent in the provider
+  registry. For the `aws` provider type, the external ID is the ARN of the
+  agent.
+
+Imported registrations are read-only. You cannot update an imported
+registration, and you cannot delete it until you delete its provider config.
+Vault updates each imported registration from the provider registry during
+every sync.
+
+### Sync status
+
+Vault records the state of each imported agent in the `sync_status` field of
+its registration. Only registrations with the `SYNCED` status can authenticate.
+An agent loses the `SYNCED` status when the agent becomes inactive in the
+provider, when it disappears from the provider registry, or when it no longer
+matches exactly one cohort.
+
+Vault keeps the entity and registration of an agent that loses the `SYNCED`
+status. When a later sync finds the agent active and matching exactly one
+cohort, Vault sets the status back to `SYNCED`. Vault deletes imported entities
+and registrations only when you delete their provider config.
+
+Refer to
+[Imported registrations](/vault/api-docs/secret/agent-registry/registration#imported-registrations)
+for the status values and the other import fields of a registration.
+
+### Authentication
+
+Imported agents authenticate with OAuth JWTs, like agents that
+you register manually. Vault uses an entity alias to resolve the entity of an
+agent from its JWT, and agent onboarding does not create entity aliases. Before
+an imported agent can authenticate, create an entity alias that binds the
+identity of the agent in its JWTs to the `entity_id` of its registration.
+
+Refer to
+[Step 4: Create entity aliases](/vault/ai/iam/setup-agent#step-4-create-entity-aliases)
+for an example.
+
+## Sync schedule
+
+Vault syncs each enabled provider config once every `sync_frequency`. The
+default `sync_frequency` is 24 hours, so Vault syncs once a day. You can set
+`sync_frequency` as low as 1 hour.
+
+Vault schedules syncs with the following rules:
+
+- The first sync starts one `sync_frequency` after you enable the provider
+  config. Vault does not sync a provider config as soon as you enable it.
+- Each later sync starts one `sync_frequency` after the previous sync
+  finishes, even when the previous sync fails. Vault records the error of a
+  failed sync in the sync status.
+- When you shorten the `sync_frequency`, the next sync starts no later than
+  one new `sync_frequency` after the change.
+- When you update a provider config during a sync, Vault cancels the sync and
+  starts a new sync.
+- Vault starts each sync up to 10 minutes earlier or later than scheduled, to
+  spread out the load of syncs.
+
+Vault updates imported agents only when it syncs. An agent that you deactivate
+or delete in the provider can still authenticate until the next sync updates
+its sync status. While a provider config is disabled, Vault does not update its
+imported agents at all. To shorten this window, set a shorter `sync_frequency`.
+
+Vault runs syncs on the active node of the primary cluster. Provider configs,
+cohorts, and imported registrations replicate to performance secondary
+clusters.
+
+## Limits
+
+Agent onboarding has the following limits:
+
+Limit                                                         | Value
+------------------------------------------------------------- | -----
+Imported agents with the `SYNCED` status, per provider config | 10,000
+Default `sync_frequency`                                      | 24 hours (one sync a day)
+Minimum `sync_frequency`                                      | 1 hour (one sync an hour)
+
+When a provider config reaches 10,000 agents with the `SYNCED` status, Vault
+stops importing new agents for the provider config, and continues to update
+the agents that it already imported. Agents with other statuses do not count
+toward the limit. However, they cannot return to the `SYNCED` status until the
+number of agents with the `SYNCED` status drops below the limit. Vault logs a
+warning when a sync skips agents because of the limit.
+
+## Changes to provider configs and cohorts
+
+The following table describes how changes to provider configs and cohorts
+affect imported agents:
+
+Change                                                                        | Effect on imported agents
+----------------------------------------------------------------------------- | -------------------------
+Update the binding parameters of a cohort                                     | Vault applies the new binding parameters during the next sync.
+Update the `ceiling_policies` or `optional_authorization_details` of a cohort | Vault applies the new values to the next request of each agent in the cohort.
+Update the `group_policies` of a cohort                                       | Vault updates the policies of the cohort group when you update the cohort.
+Disable the provider config                                                   | Vault cancels any sync in progress and stops syncing. Imported agents keep their registrations and sync status, so agents with the `SYNCED` status can still authenticate.
+Delete a cohort                                                               | Vault deletes the cohort group. The agents of the cohort cannot authenticate until a sync matches them to another cohort.
+Delete the provider config                                                    | Vault deletes the cohorts and their groups, the imported registrations and their entities, and the sync status in the background.
+
+Refer to
+[Delete a provider config](/vault/api-docs/secret/agent-registry/onboard#delete-a-provider-config)
+for how Vault handles requests while it deletes a provider config.
+
+## Additional resources
+
+<Tabs>
+<Tab heading="Guides" group="guides">
+
+- [Secure agentic workflows](/vault/ai/iam/setup-agent)
+- [Secure OBO workflows](/vault/ai/iam/setup-obo)
+
+</Tab>
+<Tab heading="Reference" group="reference">
+
+- [Agent onboarding API reference](/vault/api-docs/secret/agent-registry/onboard)
+- [Agent registration API reference](/vault/api-docs/secret/agent-registry/registration)
+- [Identity group API reference](/vault/api-docs/secret/identity/group#agent-registry-cohort-groups)
+
+</Tab>
+</Tabs>
