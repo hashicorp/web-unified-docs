@@ -38,6 +38,8 @@ The credential resolver supports reading credentials from the following secret e
 
 * [AD/OpenLDAP](/vault/docs/secrets/ldap)
 * [AWS](/vault/docs/secrets/aws)
+* [Azure](/vault/docs/secrets/azure)
+* [Google Cloud](/vault/docs/secrets/gcp)
 * [KV v1](/vault/docs/secrets/kv/kv-v1)
 * [KV v2](/vault/docs/secrets/kv/kv-v2)
 
@@ -115,3 +117,130 @@ In the ServiceNow UI:
    `secret` is `/secret/data/ssh`.
 1. Click "Test credential" then select a MID server and target to test your
    configuration.
+
+### Azure service principal credentials
+
+The credential resolver can read service principal credentials from the
+[Azure secrets engine](/vault/docs/secrets/azure) for ServiceNow's **Azure
+Service Principal** credential with the **Client Secret** authentication
+method. Set the Credential ID to one of the following paths:
+
+Credential ID               | Credentials
+----------------------------|------------
+`azure/static-creds/<name>` | A static role for an existing service principal
+`azure/creds/<role>`        | Dynamic credentials, issued for each lease
+
+The resolver returns the following values to the MID server:
+
+ServiceNow field | Value
+-----------------|------
+`client_id`      | `client_id` from the credentials response
+`secret_key`     | `client_secret` from the credentials response
+`tenant_id`      | The tenant ID, from the Credential ID or the engine configuration
+
+The Azure secrets engine doesn't return the tenant ID with the credentials.
+The resolver gets the tenant ID in the following order:
+
+1. If the Credential ID has a `tenant_id` query parameter, such as
+   `azure/static-creds/my-role?tenant_id=<tenant-id>`, the resolver uses that
+   value. The resolver removes the query string before it calls Vault.
+1. Otherwise, the resolver reads `tenant_id` from the mount's `config`
+   endpoint, such as `azure/config`. The resolver reads the configuration
+   before it requests the credentials, so a failed configuration read doesn't
+   leave unused dynamic credentials.
+
+The Vault Agent policy needs `read` capability on the credential paths. The
+policy also needs `read` capability on the mount's `config` path unless every
+Credential ID sets `tenant_id`. The following policy grants access to the
+configuration, a static role, and a dynamic role:
+
+```hcl
+path "azure/config" {
+  capabilities = ["read"]
+}
+
+path "azure/static-creds/my-role" {
+  capabilities = ["read"]
+}
+
+path "azure/creds/my-role" {
+  capabilities = ["read"]
+}
+```
+
+Reading `azure/config` returns the tenant ID but not the client secret that
+Vault uses.
+
+To store Azure credentials in KV instead, use the `client_id`,
+`client_secret`, and `tenant_id` keys. The resolver also accepts
+`secret_key` in place of `client_secret`.
+
+For the `azure` and `azure_ssh_cert` types, the resolver validates that a
+client ID, a secret key, and a tenant ID are present.
+
+With the `cache` block in the
+[Vault Agent configuration](/vault/docs/platform/servicenow/installation),
+Vault Agent returns the same dynamic credentials for repeated lookups. Vault
+Agent renews the lease until the lease reaches its maximum TTL. Without the
+`cache` block, every lookup creates new credentials.
+
+### Google Cloud service account keys
+
+The credential resolver can read service account keys from the
+[Google Cloud secrets engine](/vault/docs/secrets/gcp) for ServiceNow's
+**Google Cloud Credentials** credential type. Set the Credential ID to one of
+the following key endpoints:
+
+Credential ID                   | Key for
+--------------------------------|--------
+`gcp/static-account/<name>/key` | An existing service account
+`gcp/roleset/<name>/key`        | The service account that Vault manages for the roleset
+
+The static account or roleset must use `secret_type=service_account_key`. The
+key must use the default `key_type`, `TYPE_GOOGLE_CREDENTIALS_FILE`.
+
+Vault returns the service account key file base64-encoded in
+`private_key_data`. The resolver decodes the file and returns the following
+values to the MID server:
+
+ServiceNow field | Value
+-----------------|------
+`email`          | `client_email` from the key file
+`secret_key`     | `private_key` from the key file
+
+The resolver returns the private key as the base64-encoded key body, because
+the MID server expects that format. The key body has no PEM header, footer, or
+line breaks.
+
+The Vault Agent policy needs `read` capability on the key endpoint. The
+following policy grants access to the key endpoint of a static account:
+
+```hcl
+path "gcp/static-account/my-account/key" {
+  capabilities = ["read"]
+}
+```
+
+To store a key in KV instead, use the `client_email` and `private_key` keys
+from the key file, or `email` and `secret_key`. The resolver converts a
+PEM-formatted key in the same way.
+
+For the `gcp` and `google_cloud` types, the resolver validates that an email
+and a secret key are present.
+
+Vault creates a new service account key for every read of a key endpoint.
+Google Cloud limits the number of keys for each service account. Follow these
+recommendations to avoid creating a key for every lookup:
+
+- Keep the `cache` block in the
+  [Vault Agent configuration](/vault/docs/platform/servicenow/installation).
+  Vault Agent then returns the same key for repeated lookups. Vault Agent
+  renews the lease until the lease reaches the `max_ttl` set on the Google
+  Cloud secrets engine.
+- Set the maximum TTL of the Vault Agent auth token longer than the key's
+  `max_ttl`. When Vault Agent authenticates again, Vault revokes the leases
+  that belong to the old token, and the next lookup creates a new key.
+
+A newly created key can take a few seconds to become valid in Google Cloud.
+If a discovery fails with `invalid_grant` right after Vault issues a new key,
+run the discovery again.
