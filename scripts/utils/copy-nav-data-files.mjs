@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { batchPromises } from './batch-promises.mjs'
-import { listFiles } from './list-files.mjs'
+import { assertNotSymlink, listFiles } from './list-files.mjs'
 import { addVersionToNavData } from '../prebuild/add-version-to-nav-data.mjs'
 
 import { PRODUCT_CONFIG } from '#productConfig.mjs'
@@ -39,6 +39,7 @@ export async function copyNavDataFiles(
 		if (!fs.existsSync(parentDir)) {
 			fs.mkdirSync(parentDir, { recursive: true })
 		}
+		assertNotSymlink(filePath)
 		fs.copyFileSync(filePath, destPath)
 
 		// add version to nav data paths/hrefs
