@@ -5,14 +5,14 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { exec } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 import { PRODUCT_CONFIG } from '#productConfig.mjs'
 
 import { batchPromises } from '#scriptUtils/batch-promises.mjs'
 
-const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 
 export async function gatherAllVersionsDocsPaths(
 	versionMetadata,
@@ -195,9 +195,14 @@ export async function getProductPaths(
 			if (apiPath.created_at == null) {
 				// Normalize path separators for cross-platform compatibility
 				const normalizedPath = apiPath.itemPath.replace(/\\/g, '/')
-				const gitLogTime = await execAsync(
-					`git log --format=%cI --max-count=1 -- "${normalizedPath}"`,
-				)
+				// execFile avoids a shell, so file names are never interpreted as syntax
+				const gitLogTime = await execFileAsync('git', [
+					'log',
+					'--format=%cI',
+					'--max-count=1',
+					'--',
+					normalizedPath,
+				])
 
 				apiPath.created_at = gitLogTime.stdout.slice(0, -1)
 			}

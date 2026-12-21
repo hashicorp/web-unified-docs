@@ -5,7 +5,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 // Third-party
 import grayMatter from 'gray-matter'
@@ -101,6 +101,9 @@ This is the end of the test file.
 
 		test(`resolves global alias to global partials directory`, async () => {
 			const mdxString = `# Hello\n\n@include "${PARTIALS_ALIAS.GLOBAL}/${globalPartialName}"\n`
+			vi.spyOn(fs, 'realpathSync').mockImplementation((filePath) => {
+				return path.resolve(filePath)
+			})
 			vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => {
 				return globalPartialContent
 			})
@@ -158,6 +161,9 @@ This is the end of the test file.
 		vi.spyOn(fs, 'existsSync').mockImplementation(() => {
 			return true
 		})
+		vi.spyOn(fs, 'realpathSync').mockImplementation((filePath) => {
+			return path.resolve(filePath)
+		})
 		vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
 			if (filePath === configPath) {
 				return JSON.stringify({
@@ -192,5 +198,86 @@ This is the end of the test file.
 		expect(fs.readFileSync).toHaveBeenCalledWith(resolvedAliasPath, 'utf8')
 
 		vi.restoreAllMocks()
+	})
+	describe('content directory containment', () => {
+		afterEach(() => {
+			vi.restoreAllMocks()
+		})
+
+		test('rejects relative includes that escape the partials directory', async () => {
+			const mdxString =
+				'# Hello\n\n@include "../../../../../../../../../../etc/hosts"\n'
+
+			await expect(includePartials(mdxString, partialsDir)).rejects.toThrow(
+				'@include path is outside the content directory',
+			)
+		})
+
+		test('rejects global alias includes that escape the content directory', async () => {
+			const mdxString = `# Hello\n\n@include "${PARTIALS_ALIAS.GLOBAL}/../../../package.json"\n`
+
+			await expect(
+				includePartials(mdxString, partialsDir, 'test.mdx', {
+					targetDir: 'content',
+				}),
+			).rejects.toThrow('@include path is outside the content directory')
+		})
+
+		test('rejects internal product alias includes that escape the content directory', async () => {
+			vi.spyOn(repoConfig, 'PRODUCT_CONFIG', 'get').mockReturnValue({
+				consul: { versionedDocs: true },
+				'test-product': { contentDir: 'docs' },
+			})
+			vi.spyOn(fs, 'existsSync').mockImplementation(() => {
+				return true
+			})
+			vi.spyOn(fs, 'readFileSync').mockImplementation(() => {
+				return JSON.stringify({
+					imports: [
+						{
+							slug: 'test-product',
+							'content-root': '../..',
+							version: 'v2.0.x',
+						},
+					],
+				})
+			})
+
+			const mdxString = '# Hello\n\n@include "@test-product/test-partial.mdx"\n'
+			await expect(
+				includePartials(
+					mdxString,
+					partialsDir,
+					'content/consul/v1.0.x/content/test.mdx',
+					{ targetDir: 'content' },
+				),
+			).rejects.toThrow('@include path is outside the content directory')
+		})
+
+		test('rejects includes that are symlinks to files outside the content directory', async () => {
+			const realpathSync = fs.realpathSync
+			vi.spyOn(fs, 'realpathSync').mockImplementation((filePath) => {
+				if (String(filePath).endsWith('test-partial.mdx')) {
+					return '/etc/hosts'
+				}
+				return realpathSync(filePath)
+			})
+			const readFileSpy = vi.spyOn(fs, 'readFileSync')
+
+			const mdxString = '# Hello\n\n@include "test-partial.mdx"\n'
+			await expect(includePartials(mdxString, partialsDir)).rejects.toThrow(
+				'@include path is outside the content directory',
+			)
+			expect(readFileSpy).not.toHaveBeenCalled()
+		})
+
+		test('allows relative includes that stay inside the content directory', async () => {
+			const mdxString = '# Hello\n\n@include "../partials/test-partial.mdx"\n'
+			const transformed = await includePartials(mdxString, partialsDir)
+
+			expect(transformed).toContain(
+				'Hey, this is some text in a `partial` MDX file!',
+			)
+		})
 	})
 })
