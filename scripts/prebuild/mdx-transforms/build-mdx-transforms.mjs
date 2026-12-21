@@ -9,11 +9,14 @@ import path from 'node:path'
 // Third-party
 import remark from 'remark'
 import remarkMdx from 'remark-mdx'
-import grayMatter from 'gray-matter'
 
 import semver from 'semver'
 
-import { listFiles } from '#scriptUtils/list-files.mjs'
+import { assertNotSymlink, listFiles } from '#scriptUtils/list-files.mjs'
+import {
+	parseFrontMatter,
+	stringifyFrontMatter,
+} from '#scriptUtils/front-matter.mjs'
 import { batchPromises } from '#scriptUtils/batch-promises.mjs'
 
 import { paragraphCustomAlertsPlugin } from './paragraph-custom-alert/paragraph-custom-alert.mjs'
@@ -133,8 +136,9 @@ async function applyMdxTransforms(entry, versionMetadata = {}, targetDir) {
 		const { filePath, partialsDir, outPath, version, redirectsDir } = entry
 		const redirects = await loadRedirects(version, redirectsDir)
 
+		assertNotSymlink(filePath)
 		const fileString = fs.readFileSync(filePath, 'utf8')
-		const { data, content } = grayMatter(fileString)
+		const { data, content } = parseFrontMatter(fileString)
 
 		// Check if this file is in a global/partials directory
 		// Global partials should not have content exclusion applied to them
@@ -176,7 +180,7 @@ async function applyMdxTransforms(entry, versionMetadata = {}, targetDir) {
 			.process(content)
 
 		const transformedContent = String(remarkResults)
-		const transformedFileString = grayMatter.stringify(transformedContent, data)
+		const transformedFileString = stringifyFrontMatter(transformedContent, data)
 		// Ensure the parent directory for the output file path exists
 		const outDir = path.dirname(outPath)
 		if (!fs.existsSync(outDir)) {

@@ -5,7 +5,6 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { execSync } from 'node:child_process'
 
 /**
  * **CAUTION**: the `dest` path passed to this function will be deleted.
@@ -17,10 +16,9 @@ import { execSync } from 'node:child_process'
  * Then, clear the destination directory, removing all files and subfolders.
  * Finally, copy the source directory to the destination.
  *
- * The clearing and copying is achieved with `rm` and `cp` commands,
- * run by `execSync`. Output from these commands is logged, and `execSync`
- * will throw an error if it encounters a non-zero exit code. We intentionally
- * do not catch errors, as we want them to halt any script using this function.
+ * The clearing and copying use `fs.rmSync` and `fs.cpSync` rather than a
+ * shell, so paths are never interpreted as shell syntax. We intentionally do
+ * not catch errors, as we want them to halt any script using this function.
  *
  * @param {string} src Full path to the source directory to copy.
  * @param {string} dest Full path to the destination directory. This directory
@@ -33,9 +31,7 @@ export function clearAndCopy(src, dest) {
 		fs.mkdirSync(path.dirname(dest), { recursive: true })
 	}
 	// Clear any previously copied files
-	execSync(`rm -rf ${dest}`, { stdio: 'inherit' })
-	// Copy the director
-	execSync(`cp -r ${src} ${dest}`, {
-		stdio: 'inherit',
-	})
+	fs.rmSync(dest, { recursive: true, force: true })
+	// Copy the directory
+	fs.cpSync(src, dest, { recursive: true })
 }

@@ -8,9 +8,12 @@ import path from 'node:path'
 
 import remark from 'remark'
 import remarkMdx from 'remark-mdx'
-import grayMatter from 'gray-matter'
 
 import { listFiles } from '#scriptUtils/list-files.mjs'
+import {
+	parseFrontMatter,
+	stringifyFrontMatter,
+} from '#scriptUtils/front-matter.mjs'
 import { PRODUCT_CONFIG } from '#productConfig.mjs'
 import { transformExcludeContent } from './mdx-transforms/exclude-content/index.mjs'
 
@@ -35,7 +38,7 @@ function applyExclusionDirectives(
 	fileContents,
 	{ filePath, repoSlug, version },
 ) {
-	const { data, content } = grayMatter(fileContents)
+	const { data, content } = parseFrontMatter(fileContents)
 	const result = remark()
 		.use(remarkMdx)
 		.use(transformExcludeContent, {
@@ -45,7 +48,16 @@ function applyExclusionDirectives(
 			productConfig: PRODUCT_CONFIG[repoSlug],
 		})
 		.processSync(content)
-	return grayMatter.stringify(String(result), data)
+	return stringifyFrontMatter(String(result), data)
+}
+
+function assertInsideDir(rootDir, targetPath, versionConfigPath) {
+	const root = path.resolve(rootDir)
+	if (!path.resolve(targetPath).startsWith(root + path.sep)) {
+		throw new Error(
+			`Import in "${versionConfigPath}" resolves to "${targetPath}", which is outside "${rootDir}"`,
+		)
+	}
 }
 
 /**
@@ -97,6 +109,11 @@ export async function copyInternalOnlyProductDocs(
 		)
 		for (const importEntry of imports) {
 			if (importEntry['content-root'] && importEntry.version) {
+				if (!(importEntry.slug in PRODUCT_CONFIG)) {
+					throw new Error(
+						`Unknown product slug "${importEntry.slug}" in "${filePath}"`,
+					)
+				}
 				// Copy content to the corresponding content directory in the public folder
 				const contentDirInternal = PRODUCT_CONFIG[importEntry.slug].contentDir
 				const contentSourcePath = path.join(
@@ -109,6 +126,9 @@ export async function copyInternalOnlyProductDocs(
 					outPathContent,
 					importEntry['content-root'],
 				)
+
+				assertInsideDir(destDir, contentSourcePath, filePath)
+				assertInsideDir(destDir, contentDestPath, filePath)
 
 				if (fs.existsSync(contentSourcePath)) {
 					console.log(
@@ -136,6 +156,8 @@ export async function copyInternalOnlyProductDocs(
 					outPathAssets,
 					importEntry['content-root'],
 				)
+				assertInsideDir(destDirAssets, assetSourcePath, filePath)
+				assertInsideDir(destDirAssets, assetDestPath, filePath)
 				if (fs.existsSync(assetSourcePath)) {
 					console.log(
 						`Copying assets from ${assetSourcePath} to ${assetDestPath}...`,
