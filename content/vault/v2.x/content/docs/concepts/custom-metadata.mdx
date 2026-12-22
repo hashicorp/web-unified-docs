@@ -1,0 +1,170 @@
+---
+layout: docs
+page_title: Custom metadata for secrets engine objects
+description: >-
+  Attach user-defined key/value metadata to roles, keys, and other objects in
+  supported secrets engines.
+---
+
+# Custom metadata for secrets engine objects
+
+<EnterpriseAlert product="vault" />
+
+Vault Enterprise 2.3.0 and later lets you attach user-defined key/value metadata
+to objects in some secrets engines, for example to record which team owns a role.
+You set and read the metadata through the existing endpoint for the object, using a
+`metadata` parameter. Metadata is for your own records. It does not change how
+the object behaves.
+
+## Supported objects
+
+| Secrets engine                                                          | Objects                                                  |
+| ----------------------------------------------------------------------- | -------------------------------------------------------- |
+| [AliCloud](/vault/api-docs/secret/alicloud)                             | Roles                                                    |
+| [AWS](/vault/api-docs/secret/aws)                                       | Roles, static roles                                      |
+| [Consul](/vault/api-docs/secret/consul)                                 | Roles                                                    |
+| [Databases](/vault/api-docs/secret/databases)                           | Connections, roles, static roles                         |
+| [GCP](/vault/api-docs/secret/gcp)                                       | Rolesets, static accounts                                |
+| [Key Management](/vault/api-docs/secret/key-management)                 | Keys (`key/:name`). KMS provider configurations are not supported. |
+| [Kubernetes](/vault/api-docs/secret/kubernetes)                         | Roles                                                    |
+| [LDAP](/vault/api-docs/secret/ldap) and OpenLDAP                        | Roles, static roles                                      |
+| [MongoDB Atlas](/vault/api-docs/secret/mongodbatlas)                    | Roles                                                    |
+| [Nomad](/vault/api-docs/secret/nomad)                                   | Roles                                                    |
+| [RabbitMQ](/vault/api-docs/secret/rabbitmq)                             | Roles                                                    |
+| [HCP Terraform](/vault/api-docs/secret/terraform)                       | Roles                                                    |
+
+Credential, rotation, and list paths do not take metadata. Auth methods and
+engines that already have their own metadata, such as KV v2, PKI, and Azure, are
+not affected. If a mount runs a plugin that you registered yourself, such as a
+third-party plugin, Vault does not store metadata, and a successful write that
+includes it returns a warning.
+
+## Set and read metadata
+
+Send `metadata` as a map of string keys and values in the same request that
+creates or updates the object:
+
+```shell-session
+$ echo '{"consul_policies": ["readonly"], "metadata": {"owner": "platform-team", "env": "production"}}' | vault write consul/roles/my-role -
+Success! Data written to: consul/roles/my-role
+```
+
+A read of the object returns the map in `data.metadata`. Vault leaves the field
+out when no metadata is stored, which includes after you clear the metadata.
+
+```shell-session
+$ vault read -field=metadata consul/roles/my-role
+map[env:production owner:platform-team]
+```
+
+Metadata uses the same permissions as the endpoint for the object. Writing it needs
+write access to the object, and reading it needs read access.
+
+## Update and clear metadata
+
+- A map you supply **replaces** the stored map. Keys you leave out are removed.
+- Leaving `metadata` out of a request **keeps** the stored map.
+- An empty map (`{"metadata": {}}`) or `null` **clears** it.
+- A request that contains **only** `metadata` changes only the metadata. Nothing
+  else about the object changes, and the response is `204`. The object must
+  already exist: a metadata-only write to an object that does not exist returns
+  `404` on every engine, and nothing is created. (For Key Management, a
+  metadata-only write to a key that does not exist creates the key with default
+  settings.)
+
+```shell-session
+$ echo '{"metadata": {"owner": "security-team"}}' | vault write consul/roles/my-role -
+Success! Data written to: consul/roles/my-role
+```
+
+## Limits
+
+- At most 64 keys.
+- Keys are 1 to 128 bytes. Values are 1 to 512 bytes.
+- Keys and values contain only printable characters.
+
+The limits count bytes, not characters, so a character outside ASCII uses 2 to 4
+bytes. Vault rejects a request that breaks a limit with a `400` that names the
+limit, and nothing changes.
+
+Values must be strings. Vault converts numbers and booleans to strings: `true`
+becomes `"1"` and `false` becomes `"0"`. To store the words, send them as
+strings, such as `"true"`. Vault rejects nested objects and lists.
+
+## Pass metadata from the CLI
+
+`metadata` must be a map, and `vault write` cannot build a map from `key=value`
+arguments. Vault rejects an argument such as `metadata=owner=platform-team` with
+a `400`, because the CLI sends it as a string. Pass the request as JSON from
+standard input (`-`) or a file (`@file.json`) instead. You can still give the
+other fields of the object as
+`key=value` arguments in the same command:
+
+```shell-session
+$ echo '{"metadata": {"owner": "platform-team"}}' | vault write consul/roles/my-role consul_policies=readonly -
+Success! Data written to: consul/roles/my-role
+```
+
+To clear the metadata:
+
+```shell-session
+$ echo '{"metadata": {}}' | vault write consul/roles/my-role -
+Success! Data written to: consul/roles/my-role
+```
+
+## If saving the metadata fails
+
+A request can succeed while its metadata fails to save. In that case the change
+to the object has already happened. Vault returns `200` with a warning such as
+`the request succeeded, but custom metadata could not be saved`, and the
+metadata keeps its previous value. A failed delete of the metadata also returns a
+warning.
+
+Vault does not undo the change to the object or anything it did in an external
+system, such as rotating a database password. Retry the request to save the
+metadata. The Vault Terraform provider shows the warning as a Terraform warning.
+
+A metadata-only update that fails to save returns a `500`, and nothing changes.
+
+## Audit
+
+The audit log records the `metadata` you submit, including for requests that Vault
+rejects. Vault hashes metadata values with a hash-based message authentication
+code (HMAC), as it does for other audit data, but records metadata keys in plain
+text. Do not put secrets in metadata keys.
+
+## Upgrades and rollback
+
+Vault does not support automatic rollback. To roll back an upgrade, restore the
+snapshot you took before upgrading, which restores objects and their metadata
+together.
+
+Running an older Vault version on upgraded data is not supported. The older
+version ignores metadata, so edits made there are lost, and an object that is
+deleted and recreated there can show old metadata again.
+
+In a cluster that mixes versions, a node on an older version ignores metadata.
+Reads through that node leave the field out. A write that contains only metadata
+can fail or change the object, depending on the engine. If an older node is the
+active node, a write that includes metadata succeeds but the metadata is
+dropped, including writes sent through a newer standby or performance secondary.
+Do not write metadata until every node runs a version that supports it. With
+Autopilot automated upgrades, the upgraded nodes become active first, so a
+single cluster does not hit the problem.
+
+In a replicated deployment,
+[upgrade the secondaries first, then the primary](/vault/docs/upgrade/replicated-deployment).
+Apply or change a [paths filter](/vault/docs/enterprise/replication#paths-filter)
+only after every performance secondary runs a version that supports custom
+metadata. A performance secondary on an older version stores the metadata it
+receives but cannot read or clear it. If a mount is filtered after its metadata
+reached that secondary, the secondary removes the mount but keeps the metadata,
+including the object names and values. Upgrading the secondary does not remove
+it.
+
+## Terraform
+
+The resources in the Vault Terraform provider for these objects accept a `metadata`
+argument. The configuration is the source of truth: removing the argument, or
+setting `metadata = {}`, clears the stored metadata. Refer to the resource
+documentation in the Terraform Registry for each resource.
