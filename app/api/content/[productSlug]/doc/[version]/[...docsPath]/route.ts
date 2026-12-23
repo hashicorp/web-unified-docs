@@ -14,7 +14,7 @@ import { errorResultToString } from '#utils/result'
 import { PRODUCT_CONFIG } from '#productConfig.mjs'
 import docsPathsAllVersions from '#api/docsPathsAllVersions.json'
 import { VersionedProduct } from '#api/types'
-import grayMatter from 'gray-matter'
+import { stringifyFrontMatter } from '#scriptUtils/front-matter.mjs'
 
 /**
  * Parameters expected by `GET` route handler
@@ -147,7 +147,7 @@ export async function GET(
 	)
 
 	if (mdOnly) {
-		const response = grayMatter.stringify(markdownSource, metadata)
+		const response = stringifyFrontMatter(markdownSource, metadata)
 		return new Response(response, {
 			headers: {
 				'content-type': 'text/markdown',

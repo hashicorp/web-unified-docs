@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { batchPromises } from './batch-promises.mjs'
-import { listFiles } from './list-files.mjs'
+import { assertNotSymlink, listFiles } from './list-files.mjs'
 
 import { PRODUCT_CONFIG } from '#productConfig.mjs'
 
@@ -43,6 +43,7 @@ export async function copyAssetFiles(sourceDir, destDir, changedFiles = null) {
 		if (!fs.existsSync(parentDir)) {
 			fs.mkdirSync(parentDir, { recursive: true })
 		}
+		assertNotSymlink(filePath)
 		fs.copyFileSync(filePath, destPath)
 	})
 }
@@ -59,5 +60,6 @@ export function copySingleAssetFile(filePath) {
 	if (!fs.existsSync(parentDir)) {
 		fs.mkdirSync(parentDir, { recursive: true })
 	}
+	assertNotSymlink(filePath)
 	fs.copyFileSync(filePath, destPath)
 }
