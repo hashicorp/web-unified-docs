@@ -9,7 +9,6 @@ You must create PRs to update the `dev-portal` and `web-unified-docs` APIs to ad
 
    ```json
    "flags": {
-		"enable_datadog": true,
 		"enable_io_beta_cta": true,
 		"enable_hvd_on_preview_branch": false,
 		"unified_docs_migrated_repos": [
