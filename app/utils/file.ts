@@ -5,13 +5,13 @@
 import { readFile } from 'fs/promises'
 import path from 'path'
 
-import grayMatter from 'gray-matter'
 import { parse as jsoncParse } from 'jsonc-parser'
 
 import { ServedFrom } from '#api/types'
 import { Err, Ok, Result } from './result'
 import type { ProductVersionMetadata } from './contentVersions'
 import { PRODUCT_CONFIG } from '#productConfig.mjs'
+import { parseFrontMatter } from '#scriptUtils/front-matter.mjs'
 
 // Only exported for testing purposes
 export enum FileType {
@@ -230,7 +230,7 @@ export const parseJsonc = (jsonString: string) => {
 export const parseMarkdownFrontMatter = (markdownString: string) => {
 	try {
 		const { data: metadata, content: markdownSource } =
-			grayMatter(markdownString)
+			parseFrontMatter(markdownString)
 		return Ok({ metadata, markdownSource })
 	} catch (error) {
 		return Err(`Failed to parse Markdown front-matter: ${error}`)

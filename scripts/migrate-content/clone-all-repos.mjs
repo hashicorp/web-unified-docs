@@ -5,6 +5,7 @@
 
 import { execSync } from 'child_process'
 // Local
+import { checkoutRef } from './checkout-ref.mjs'
 import { cloneRepo } from './clone-repo.mjs'
 import { PRODUCT_CONFIG } from '#productConfig.mjs'
 import { getTargetReleaseRefs } from './get-target-release-refs.mjs'
@@ -58,10 +59,7 @@ async function main(repoSlugs, tempDir) {
 				`🥡 Checking out ref "${targetRef.ref}" (${targetRef.hash})...`,
 			)
 			execSync(`git restore . && git clean -f`, { cwd: cloneDir })
-			execSync(`git checkout ${targetRef.hash}`, {
-				stdio: 'inherit',
-				cwd: cloneDir,
-			})
+			checkoutRef(cloneDir, targetRef.hash)
 			console.log(`✅ Checked out ref "${targetRef.ref}" (${targetRef.hash}).`)
 		}
 	}

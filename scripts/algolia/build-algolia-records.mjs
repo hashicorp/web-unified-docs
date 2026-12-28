@@ -6,7 +6,7 @@
 import path from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
 
-import grayMatter from 'gray-matter'
+import { parseFrontMatter } from '#scriptUtils/front-matter.mjs'
 
 import { createAlgoliaRecordObject } from './transform-mdx-to-algolia-record/create-records.mjs'
 import { listFiles } from '#scriptUtils/list-files.mjs'
@@ -60,7 +60,7 @@ export async function buildAlgoliaRecords(targetDir, versionMetadata) {
 		async (entry) => {
 			try {
 				const mdx = await readFile(entry)
-				const { data, content } = grayMatter(mdx)
+				const { data, content } = parseFrontMatter(mdx)
 				return await createAlgoliaRecordObject(content, data, entry)
 			} catch (err) {
 				throw new Error(err)

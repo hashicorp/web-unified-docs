@@ -4,10 +4,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { vol } from 'memfs'
 import fs from 'node:fs'
-import grayMatter from 'gray-matter'
+import { readFrontMatter } from './front-matter.mjs'
 import {
 	getCreatedDate,
 	getLastModifiedDate,
@@ -18,7 +18,7 @@ import {
 // Mock dependencies
 vi.mock('node:child_process')
 vi.mock('node:fs')
-vi.mock('gray-matter')
+vi.mock('./front-matter.mjs')
 
 const mdxContent = `---
 title: Test
@@ -42,7 +42,7 @@ describe('get-dates-and-metadata', () => {
 	describe('getCreatedDate', () => {
 		it('should return ISO 8601 formatted date from first commit', () => {
 			const mockDate = '2025-04-20T04:20:00Z'
-			vi.mocked(execSync).mockReturnValue(mockDate)
+			vi.mocked(execFileSync).mockReturnValue(mockDate)
 
 			const filePath = '/path/to/file.mdx'
 			const result = getCreatedDate(filePath)
@@ -52,7 +52,7 @@ describe('get-dates-and-metadata', () => {
 
 		it('should trim whitespace from git output', () => {
 			const mockDate = '2025-04-20T04:20:00Z\n'
-			vi.mocked(execSync).mockReturnValue(mockDate)
+			vi.mocked(execFileSync).mockReturnValue(mockDate)
 
 			const filePath = '/path/to/file.mdx'
 			const result = getCreatedDate(filePath)
@@ -60,8 +60,29 @@ describe('get-dates-and-metadata', () => {
 			expect(result).toBe('2025-04-20T04:20:00Z')
 		})
 
+		it('should pass the file path to git as a single argument without a shell', () => {
+			vi.mocked(execFileSync).mockReturnValue('2025-04-20T04:20:00Z\n')
+			const filePath = 'content/a"; touch /tmp/pwned; echo "$(id)`id`.mdx'
+
+			getCreatedDate(filePath)
+
+			expect(execFileSync).toHaveBeenCalledWith(
+				'git',
+				['log', '--follow', '--format=%aI', '--reverse', '--', filePath],
+				expect.not.objectContaining({ shell: expect.anything() }),
+			)
+		})
+
+		it('should return only the oldest commit date when git lists several', () => {
+			vi.mocked(execFileSync).mockReturnValue(
+				'2025-01-01T00:00:00Z\n2025-02-01T00:00:00Z\n',
+			)
+
+			expect(getCreatedDate('/path/to/file.mdx')).toBe('2025-01-01T00:00:00Z')
+		})
+
 		it('should return null when git log fails', () => {
-			vi.mocked(execSync).mockImplementation(() => {
+			vi.mocked(execFileSync).mockImplementation(() => {
 				throw new Error('No commits found')
 			})
 			// eat error message
@@ -74,7 +95,7 @@ describe('get-dates-and-metadata', () => {
 		})
 
 		it('should return null for empty git output', () => {
-			vi.mocked(execSync).mockReturnValue('\n')
+			vi.mocked(execFileSync).mockReturnValue('\n')
 
 			const filePath = '/path/to/file.mdx'
 			const result = getCreatedDate(filePath)
@@ -86,7 +107,7 @@ describe('get-dates-and-metadata', () => {
 	describe('getLastModifiedDate', () => {
 		it('should return ISO 8601 formatted date from most recent commit', () => {
 			const mockDate = '2025-04-20T04:20:00Z'
-			vi.mocked(execSync).mockReturnValue(mockDate)
+			vi.mocked(execFileSync).mockReturnValue(mockDate)
 
 			const filePath = '/path/to/file.mdx'
 			const result = getLastModifiedDate(filePath)
@@ -94,9 +115,22 @@ describe('get-dates-and-metadata', () => {
 			expect(result).toBe(mockDate)
 		})
 
+		it('should pass the file path to git as a single argument without a shell', () => {
+			vi.mocked(execFileSync).mockReturnValue('2025-04-20T04:20:00Z\n')
+			const filePath = 'content/a"; touch /tmp/pwned; echo "$(id)`id`.mdx'
+
+			getLastModifiedDate(filePath)
+
+			expect(execFileSync).toHaveBeenCalledWith(
+				'git',
+				['log', '--format=%aI', '-1', '--', filePath],
+				expect.not.objectContaining({ shell: expect.anything() }),
+			)
+		})
+
 		it('should return the trimmed most recent commit date', () => {
 			const mockDate = '2025-04-20T04:20:00Z\n'
-			vi.mocked(execSync).mockReturnValue(mockDate)
+			vi.mocked(execFileSync).mockReturnValue(mockDate)
 
 			const filePath = '/path/to/file.mdx'
 			const result = getLastModifiedDate(filePath)
@@ -105,7 +139,7 @@ describe('get-dates-and-metadata', () => {
 		})
 
 		it('should return null when git log fails', () => {
-			vi.mocked(execSync).mockImplementation(() => {
+			vi.mocked(execFileSync).mockImplementation(() => {
 				throw new Error('Git error')
 			})
 			// eat error message
@@ -118,7 +152,7 @@ describe('get-dates-and-metadata', () => {
 		})
 
 		it('should return null for empty git output', () => {
-			vi.mocked(execSync).mockReturnValue('\n')
+			vi.mocked(execFileSync).mockReturnValue('\n')
 
 			const filePath = '/path/to/file.mdx'
 			const result = getLastModifiedDate(filePath)
@@ -135,12 +169,12 @@ describe('get-dates-and-metadata', () => {
 				data: { title: 'Test', description: 'A test file' },
 			}
 
-			vi.mocked(grayMatter.read).mockReturnValue(mockParsed as any)
+			vi.mocked(readFrontMatter).mockReturnValue(mockParsed as any)
 
 			const filePath = '/path/to/file.mdx'
 			const result = parseMarkdownFrontMatter(filePath)
 
-			expect(grayMatter.read).toHaveBeenCalledWith(filePath)
+			expect(readFrontMatter).toHaveBeenCalledWith(filePath)
 			expect(result).toEqual({
 				markdownSource: mockParsed.content,
 				matter: mockParsed.matter,
@@ -149,7 +183,7 @@ describe('get-dates-and-metadata', () => {
 		})
 
 		it('should return null when parsing fails', () => {
-			vi.mocked(grayMatter.read).mockImplementation(() => {
+			vi.mocked(readFrontMatter).mockImplementation(() => {
 				throw new Error('Parse error')
 			})
 			// eat error message
@@ -168,7 +202,7 @@ describe('get-dates-and-metadata', () => {
 				data: {},
 			}
 
-			vi.mocked(grayMatter.read).mockReturnValue(mockParsed as any)
+			vi.mocked(readFrontMatter).mockReturnValue(mockParsed as any)
 
 			const filePath = '/path/to/file.mdx'
 			const result = parseMarkdownFrontMatter(filePath)
@@ -184,7 +218,7 @@ describe('get-dates-and-metadata', () => {
 				data: {},
 			}
 
-			vi.mocked(grayMatter.read).mockReturnValue(mockParsed as any)
+			vi.mocked(readFrontMatter).mockReturnValue(mockParsed as any)
 
 			const filePath = '/path/to/file.mdx'
 			const result = parseMarkdownFrontMatter(filePath)
@@ -213,10 +247,10 @@ last_modified: 2026-04-20T04:20:00Z
 ---
 # Hello World`
 
-			vi.mocked(execSync)
+			vi.mocked(execFileSync)
 				.mockReturnValueOnce(createdDate)
 				.mockReturnValueOnce(lastModifiedDate)
-			vi.mocked(grayMatter.read).mockReturnValue({
+			vi.mocked(readFrontMatter).mockReturnValue({
 				content: originalContent,
 				matter: originalFrontmatter,
 				data: { title: 'Test', description: 'A test' },
@@ -247,10 +281,10 @@ last_modified: 2026-04-20T04:20:00Z
 ---
 # Hello World`
 
-			vi.mocked(execSync)
+			vi.mocked(execFileSync)
 				.mockReturnValueOnce(createdDate)
 				.mockReturnValueOnce(lastModifiedDate)
-			vi.mocked(grayMatter.read).mockReturnValue({
+			vi.mocked(readFrontMatter).mockReturnValue({
 				content: '# Hello World',
 				matter: frontmatterWithOldMetadata,
 				data: {
@@ -282,10 +316,10 @@ last_modified: 2026-04-20T04:20:00Z
 ---
 # Hello World`
 
-			vi.mocked(execSync)
+			vi.mocked(execFileSync)
 				.mockReturnValueOnce(createdDate)
 				.mockReturnValueOnce(lastModifiedDate)
-			vi.mocked(grayMatter.read).mockReturnValue({
+			vi.mocked(readFrontMatter).mockReturnValue({
 				content: '# Hello World',
 				matter: frontmatterNoNewline,
 				data: { title: 'Test' },
@@ -306,7 +340,7 @@ last_modified: 2026-04-20T04:20:00Z
 				.spyOn(console, 'warn')
 				.mockImplementation(() => {})
 
-			vi.mocked(execSync)
+			vi.mocked(execFileSync)
 				.mockReturnValueOnce('')
 				.mockReturnValueOnce('2026-04-20T04:20:00Z')
 
@@ -327,7 +361,7 @@ last_modified: 2026-04-20T04:20:00Z
 				.spyOn(console, 'warn')
 				.mockImplementation(() => {})
 
-			vi.mocked(execSync)
+			vi.mocked(execFileSync)
 				.mockReturnValueOnce('2025-04-20T04:20:00Z')
 				.mockReturnValueOnce('')
 
@@ -350,10 +384,10 @@ last_modified: 2026-04-20T04:20:00Z
 				.spyOn(console, 'warn')
 				.mockImplementation(() => {})
 
-			vi.mocked(execSync)
+			vi.mocked(execFileSync)
 				.mockReturnValueOnce(createdDate)
 				.mockReturnValueOnce(lastModifiedDate)
-			vi.mocked(grayMatter.read).mockReturnValue({
+			vi.mocked(readFrontMatter).mockReturnValue({
 				content: 'Just content',
 				matter: undefined,
 				data: {},
@@ -378,10 +412,10 @@ last_modified: 2026-04-20T04:20:00Z
 				.spyOn(console, 'warn')
 				.mockImplementation(() => {})
 
-			vi.mocked(execSync)
+			vi.mocked(execFileSync)
 				.mockReturnValueOnce(createdDate)
 				.mockReturnValueOnce(lastModifiedDate)
-			vi.mocked(grayMatter.read).mockReturnValue({
+			vi.mocked(readFrontMatter).mockReturnValue({
 				content: 'Content',
 				matter: 'some raw frontmatter',
 				data: {},
@@ -414,9 +448,9 @@ last_modified: 2026-04-20T00:00:00.000Z
 ---
 # Hello World`
 
-			vi.mocked(execSync).mockReturnValueOnce(createdDate)
+			vi.mocked(execFileSync).mockReturnValueOnce(createdDate)
 			// .mockReturnValueOnce(lastModifiedDate)
-			vi.mocked(grayMatter.read).mockReturnValue({
+			vi.mocked(readFrontMatter).mockReturnValue({
 				content: '# Hello World',
 				matter: frontmatterWithOldMetadata,
 				data: {

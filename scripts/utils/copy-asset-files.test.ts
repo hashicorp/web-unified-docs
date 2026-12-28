@@ -46,4 +46,20 @@ describe('copyAssetFile', () => {
 		expect(fs.copyFileSync).toHaveBeenCalledWith(filePath, destPath)
 		expect(fs.mkdirSync).not.toHaveBeenCalledWith()
 	})
+
+	it('should refuse to copy a symlink', () => {
+		const filePath = '/mocked/path/content/asset/file.png'
+
+		vi.spyOn(fs, 'existsSync').mockReturnValue(true)
+		vi.spyOn(fs, 'lstatSync').mockReturnValue({
+			isSymbolicLink: () => {
+				return true
+			},
+		} as fs.Stats)
+
+		expect(() => {
+			return copySingleAssetFile(filePath)
+		}).toThrow('Symlinks are not allowed')
+		expect(fs.copyFileSync).not.toHaveBeenCalled()
+	})
 })

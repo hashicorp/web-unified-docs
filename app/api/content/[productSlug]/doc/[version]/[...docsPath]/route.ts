@@ -14,6 +14,7 @@ import { errorResultToString } from '#utils/result'
 import { PRODUCT_CONFIG } from '#productConfig.mjs'
 import docsPathsAllVersions from '#api/docsPathsAllVersions.json'
 import { VersionedProduct } from '#api/types'
+import { stringifyFrontMatter } from '#scriptUtils/front-matter.mjs'
 
 /**
  * Parameters expected by `GET` route handler
@@ -146,7 +147,8 @@ export async function GET(
 	)
 
 	if (mdOnly) {
-		return new Response(markdownSource, {
+		const response = stringifyFrontMatter(markdownSource, metadata)
+		return new Response(response, {
 			headers: {
 				'content-type': 'text/markdown',
 				'served-from': servedFrom,

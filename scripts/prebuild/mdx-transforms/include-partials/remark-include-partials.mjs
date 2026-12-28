@@ -23,6 +23,20 @@ export const PARTIALS_ALIAS = {
 	GLOBAL: '@global',
 }
 
+function realpathOrResolve(dirPath) {
+	try {
+		return fs.realpathSync(dirPath)
+	} catch {
+		return path.resolve(dirPath)
+	}
+}
+
+function isInsideAnyRoot(filePath, roots) {
+	return roots.some((root) => {
+		return filePath.startsWith(root + path.sep)
+	})
+}
+
 /**
  * A remark plugin that allows including "partials" into other files.
  *
@@ -59,6 +73,15 @@ export function remarkIncludePartialsPlugin({
 		'global',
 		'partials',
 	)
+	// Included files must stay within the content directory (or, when no
+	// targetDir is provided, the partials directory), even after following symlinks.
+	const allowedRoots = [
+		...new Set([
+			path.resolve(targetDir ?? partialsDir),
+			path.resolve(process.cwd(), 'content'),
+		]),
+	]
+	const allowedRealRoots = allowedRoots.map(realpathOrResolve)
 	// Set up and return the transformer function to be used as a remark plugin
 	return function transformer(tree) {
 		/**
@@ -138,6 +161,25 @@ export function remarkIncludePartialsPlugin({
 						)
 					}
 				}
+			}
+
+			const outsideContentError = new Error(
+				`@include path is outside the content directory. In "${filePath}", on line ${node.position.start.line}, column ${node.position.start.column}, the referenced file "${rawPath}" must resolve inside ${allowedRoots.join(' or ')}.`,
+			)
+			if (!isInsideAnyRoot(path.resolve(includePath), allowedRoots)) {
+				throw outsideContentError
+			}
+
+			let realIncludePath
+			try {
+				realIncludePath = fs.realpathSync(includePath)
+			} catch {
+				throw new Error(
+					`@include file not found. In "${filePath}", on line ${node.position.start.line}, column ${node.position.start.column}, please ensure the referenced file "${includePath}" exists.`,
+				)
+			}
+			if (!isInsideAnyRoot(realIncludePath, allowedRealRoots)) {
+				throw outsideContentError
 			}
 
 			try {

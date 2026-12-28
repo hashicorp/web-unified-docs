@@ -22,6 +22,38 @@ const PR_TYPE = {
 
 const imageSrcSet = new Set<string>()
 
+// gray-matter merges custom engines with its defaults (including an
+// `eval`-based JavaScript engine), so non-YAML engines must be overridden.
+const rejectNonYamlEngine = {
+	parse: (): never => {
+		throw new Error('Only YAML front matter is supported')
+	},
+}
+const YAML_ONLY_OPTIONS = {
+	language: 'yaml',
+	engines: {
+		javascript: rejectNonYamlEngine,
+		js: rejectNonYamlEngine,
+		coffee: rejectNonYamlEngine,
+		coffeescript: rejectNonYamlEngine,
+		cson: rejectNonYamlEngine,
+		json: rejectNonYamlEngine,
+	},
+}
+
+function parseYamlFrontMatter(input: string) {
+	const str = input.replace(/^\uFEFF/, '')
+	if (str.startsWith('---') && str.charAt(3) !== '-') {
+		const language = matter.language(str).name.toLowerCase()
+		if (language && language !== 'yaml' && language !== 'yml') {
+			throw new Error(
+				`Front matter language "${language}" is not allowed; only YAML front matter is supported`,
+			)
+		}
+	}
+	return matter(input, YAML_ONLY_OPTIONS)
+}
+
 // List of MDX files to exclude from being copied
 const IGNORE_LIST = ['cloud-docs/index.mdx']
 
@@ -56,7 +88,7 @@ const filterFunc = (item: walk.Item) => {
 	// Check files for `tfc_only` frontmatter property; Ignore them if true
 	if (item.stats.isFile()) {
 		const fullContent = fs.readFileSync(item.path, 'utf8')
-		const { data } = matter(fullContent)
+		const { data } = parseYamlFrontMatter(fullContent)
 		if (data.tfc_only == true) {
 			return false
 		}
@@ -201,7 +233,7 @@ export async function main(
 			const fullContent = fs.readFileSync(item.path, 'utf8')
 
 			// eslint-disable-next-line prefer-const
-			let { content, data } = matter(fullContent)
+			let { content, data } = parseYamlFrontMatter(fullContent)
 
 			data = transformObject(data, [
 				// inject `source` frontmatter property

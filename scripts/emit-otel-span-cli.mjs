@@ -7,10 +7,10 @@
  * CLI wrapper around `emitOtelSpan` so OTLP spans can be emitted from a GitHub
  * Actions step (or any shell) without importing the function.
  *
- * Run with hc-tools. Note the `--` separator: hc-tools strips flags before it,
- * so everything after `--` is forwarded to this script.
+ * Run directly with Node. The script only uses Node built-ins, so it does not
+ * need `npm ci` or any package download:
  *
- *   npx hc-tools ./scripts/emit-otel-span-cli.mjs -- \
+ *   node ./scripts/emit-otel-span-cli.mjs \
  *     --span '{"name":"content not found","status":{"message":"..."}}' \
  *     --scope-name src/views/docs-view/server.ts \
  *     --service-name developer.hashicorp.com \

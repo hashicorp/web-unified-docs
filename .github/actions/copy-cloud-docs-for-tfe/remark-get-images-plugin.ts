@@ -31,6 +31,17 @@ export const remarkGetImages: Plugin<[string, Set<string>]> = (
 		visit<Image>(tree, test, (node) => {
 			const src = path.join(HCPsourceDir, node.url)
 			assert.ok(fs.existsSync(src), '[getImagesPlugin] image not found: ' + src)
+			// Resolve symlinks so the check also covers links that point elsewhere
+			const relativeToRoot = path.relative(
+				fs.realpathSync(HCPsourceDir),
+				fs.realpathSync(src),
+			)
+			assert.ok(
+				relativeToRoot !== '' &&
+					!relativeToRoot.startsWith('..') &&
+					!path.isAbsolute(relativeToRoot),
+				'[getImagesPlugin] image resolves outside the source directory: ' + src,
+			)
 			imageSrcSet.add(src)
 		})
 	}

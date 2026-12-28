@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: BUSL-1.1
  */
 
-import { execSync } from 'node:child_process'
-import grayMatter from 'gray-matter'
+import { execFileSync } from 'node:child_process'
+import { readFrontMatter } from './front-matter.mjs'
 import fs from 'node:fs'
 
 /**
@@ -15,11 +15,13 @@ import fs from 'node:fs'
 export function getCreatedDate(filePath) {
 	try {
 		// Get the first commit date for the file
-		const result = execSync(
-			`git log --follow --format=%aI --reverse -- "${filePath}" | head -1`,
+		// execFileSync avoids a shell, so the path is never interpreted as syntax
+		const result = execFileSync(
+			'git',
+			['log', '--follow', '--format=%aI', '--reverse', '--', filePath],
 			{ encoding: 'utf-8' },
 		)
-		return result.trim() || null
+		return result.split('\n')[0].trim() || null
 	} catch (error) {
 		console.error(
 			`❌ Error getting created date for ${filePath}:`,
@@ -37,9 +39,11 @@ export function getCreatedDate(filePath) {
 export function getLastModifiedDate(filePath) {
 	try {
 		// Get the most recent commit date for the file
-		const result = execSync(`git log --format=%aI -1 -- "${filePath}"`, {
-			encoding: 'utf-8',
-		})
+		const result = execFileSync(
+			'git',
+			['log', '--format=%aI', '-1', '--', filePath],
+			{ encoding: 'utf-8' },
+		)
 		return result.trim() || null
 	} catch (error) {
 		console.error(
@@ -56,7 +60,7 @@ export const parseMarkdownFrontMatter = (filePath) => {
 			content: markdownSource,
 			matter,
 			data: metadata,
-		} = grayMatter.read(filePath)
+		} = readFrontMatter(filePath)
 		return { markdownSource, matter, metadata }
 	} catch (error) {
 		console.error(

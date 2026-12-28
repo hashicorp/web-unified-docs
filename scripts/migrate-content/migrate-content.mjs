@@ -9,6 +9,8 @@ import { execSync } from 'node:child_process'
 
 // Local
 import { buildTargetRepos } from './build-target-repos.mjs'
+import { assertSafeVersionString } from './assert-safe-version-string.mjs'
+import { checkoutRef } from './checkout-ref.mjs'
 import { clearAndCopy } from './clear-and-copy.mjs'
 import { cloneRepo } from './clone-repo.mjs'
 import { getTargetReleaseRefs } from './get-target-release-refs.mjs'
@@ -321,10 +323,7 @@ function migrateRepoContentAtRef(
 	console.log('\n')
 	console.log(`🥡 Checking out ref "${targetRef.ref}" (${targetRef.hash})...`)
 	execSync(`git restore . && git clean -f`, { cwd: cloneDir })
-	execSync(`git -c advice.detachedHead=false checkout ${targetRef.hash}`, {
-		stdio: 'inherit',
-		cwd: cloneDir,
-	})
+	checkoutRef(cloneDir, targetRef.hash)
 	// Set up an array of source-destination directory paths, like { src, dest }
 	const dirsToCopy = []
 	/**
@@ -341,6 +340,10 @@ function migrateRepoContentAtRef(
 	 * directory. Maybe intentional, in which case this conditional is fine.
 	 */
 	const version = repoConfig.versionedDocs ? targetRef.versionString : ''
+	// The version becomes a directory name in the output path
+	if (version) {
+		assertSafeVersionString(version)
+	}
 	if (typeof repoConfig.assetDir === 'string' && repoConfig.assetDir.length) {
 		const assetsSrc = path.join(websiteDirPath, repoConfig.assetDir)
 		const assetsDest = path.join(outputDirs.content, repoSlug, version, 'img')

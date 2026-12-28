@@ -310,4 +310,56 @@ TFC only content.
 
 		expect(writeSpy).not.toHaveBeenCalled()
 	})
+	it.each([
+		{ 'content-root': '../../..', slug: 'test-product', version: 'v2.0.x' },
+		{
+			'content-root': 'test-product',
+			slug: 'test-product',
+			version: '../../..',
+		},
+	])(
+		'refuses imports that resolve outside the output directories (%o)',
+		async (importEntry) => {
+			const versionConfigPath =
+				'/workspace/content/consul/v1.0.x/version-config.json'
+			vi.mocked(listFiles).mockResolvedValue([versionConfigPath])
+			vi.spyOn(fs, 'readFileSync').mockReturnValue(
+				JSON.stringify({ imports: [importEntry] }),
+			)
+			vi.spyOn(fs, 'existsSync').mockReturnValue(true)
+			const copySpy = vi.spyOn(fs, 'cpSync').mockImplementation(() => {})
+
+			await expect(
+				copyInternalOnlyProductDocs(
+					'/workspace/content',
+					'/workspace/public/content',
+					'/workspace/public/assets',
+				),
+			).rejects.toThrow('which is outside')
+			expect(copySpy).not.toHaveBeenCalled()
+		},
+	)
+
+	it('refuses imports with an unknown product slug', async () => {
+		const versionConfigPath =
+			'/workspace/content/consul/v1.0.x/version-config.json'
+		vi.mocked(listFiles).mockResolvedValue([versionConfigPath])
+		vi.spyOn(fs, 'readFileSync').mockReturnValue(
+			JSON.stringify({
+				imports: [
+					{ 'content-root': 'test-product', slug: 'nope', version: 'v2.0.x' },
+				],
+			}),
+		)
+		const copySpy = vi.spyOn(fs, 'cpSync').mockImplementation(() => {})
+
+		await expect(
+			copyInternalOnlyProductDocs(
+				'/workspace/content',
+				'/workspace/public/content',
+				'/workspace/public/assets',
+			),
+		).rejects.toThrow('Unknown product slug')
+		expect(copySpy).not.toHaveBeenCalled()
+	})
 })
