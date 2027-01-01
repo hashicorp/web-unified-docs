@@ -40,16 +40,25 @@ The credential resolver supports reading credentials from the following secret e
 * [AWS](/vault/docs/secrets/aws)
 * [KV v1](/vault/docs/secrets/kv/kv-v1)
 * [KV v2](/vault/docs/secrets/kv/kv-v2)
+* [SSH](/vault/docs/secrets/ssh/signed-ssh-certificates) (signed certificates)
 
 When creating KV secrets, you must use the following keys for each component
-to ensure it is correctly mapped to ServiceNow's credential fields:
+to ensure it is correctly mapped to ServiceNow's credential fields. Keys
+returned by other secret engines are mapped in the same way.
 
-Key         | Description                            | Supported aliases
-------------|----------------------------------------|------------------
-username    | The username                           | access_key
-password    | The password                           | secret_key, current_password
-private_key | The private SSH key                    |
-passphrase  | The passphrase for the private SSH key |
+Key          | Description                                         | Supported aliases
+-------------|-----------------------------------------------------|------------------
+username     | The username                                        | access_key
+password     | The password                                        | secret_key, current_password
+private_key  | The private SSH key                                 |
+passphrase   | The passphrase for the private SSH key              |
+signed_key   | The signed SSH certificate                          |
+bearer_token | The bearer token                                    |
+authprotocol | The SNMPv3 authentication protocol                  |
+authkey      | The SNMPv3 authentication key                       |
+privprotocol | The SNMPv3 privacy protocol                         |
+privkey      | The SNMPv3 privacy key                              |
+contextname  | The SNMPv3 context name                             |
 
 Most ServiceNow credential types will expect at least a username and either
 a password or a private key. To help surface errors early, the credential
@@ -73,21 +82,107 @@ a username and a private key:
 * sn_disco_certmgmt_certificate_ca
 * ssh_private_key
 
-For SNMPv3 credentials, the credential resolver can accept up to five values:
+The credential resolver expects the `ssh_certificate` type to specify a
+username, a private key, and a signed SSH certificate (`signed_key`). Refer to
+[Signed SSH certificates](#signed-ssh-certificates) for details.
 
-* username
-* auth-protocol
-* auth-key
-* privacy-protocol
-* privacy-key
+The credential resolver expects the `bearer` type to specify a `bearer_token`.
+Refer to [Bearer tokens](#bearer-tokens) for details.
 
-Depending on the configuration of the SNMP endpoint, the username at least will always be required. See below for different SNMP endpoint configurations:
+For SNMPv3 credentials, the credential resolver can accept up to six values.
+The resolver validates that every value marked as required is present for the
+`snmpv3` type:
+
+Key          | Description                         | Required
+-------------|-------------------------------------|---------
+username     | The SNMPv3 username                 | Yes
+authprotocol | The authentication protocol         | Yes
+authkey      | The authentication key              | Yes
+privprotocol | The privacy protocol                | Yes
+privkey      | The privacy key                     | Yes
+contextname  | The SNMPv3 context name             | No
+
+For example, to store SNMPv3 credentials in a KV v2 secret engine mounted at
+`secret`:
+
+```shell-session
+$ vault kv put secret/snmp \
+    username="snmp-user" \
+    authprotocol="<authentication-protocol>" \
+    authkey="<authentication-key>" \
+    privprotocol="<privacy-protocol>" \
+    privkey="<privacy-key>" \
+    contextname="<context-name>"
+```
+
+The security level of the SNMP endpoint determines which values the endpoint
+uses:
 
 Level         | Authentication | Encryption | What Happens
 --------------|----------------|------------|------------------------
 noAuthNoPriv  | Username       | None       | Username match for auth
 authNoPriv    | MD5 or SHA     | None       | Auth based on HMAC-MD5 or HMAC-SHA algorithms
 authPriv      | MD5 or SHA     | DES        | Auth based on HMAC-MD5 or HMAC-SHA algorithms; provides DES 56-bit encryption based on (CBC)-DES (DES-56) 
+
+### Signed SSH certificates
+
+The credential resolver can request a short-lived signed SSH certificate from
+the [Vault SSH secrets engine](/vault/docs/secrets/ssh/signed-ssh-certificates)
+instead of reading a stored key. If the Credential ID contains `/issue/`, the
+resolver sends a `POST` request to Vault rather than a `GET`. Add the user the
+certificate is for in the `user` query parameter:
+
+```text
+ssh/issue/my-role?user=ssh-user
+```
+
+The resolver sends the `user` value to Vault as `valid_principals`, so Vault
+issues the certificate for that user. The resolver removes the query string
+from the request URL before calling Vault, and returns the `user` value to
+ServiceNow as the credential's username.
+
+The `user` parameter is required. Vault's response doesn't include a username,
+so without `user` the resolver fails with `Expected 'user' field`, even though
+Vault can issue the certificate for the role's default user.
+
+Vault returns a generated private key (`private_key`) and the signed
+certificate (`signed_key`). The resolver returns both to the MID Server with
+the username.
+
+To use a signed SSH certificate:
+
+1. Configure the [SSH secrets engine](/vault/docs/secrets/ssh/signed-ssh-certificates)
+   with a role that allows the user in `allowed_users`.
+1. Give the Vault Agent policy `create` and `update` capabilities on the
+   role's `issue` path. The following policy grants access to the `issue`
+   path of the `my-role` role:
+
+   ```hcl
+   path "ssh/issue/my-role" {
+     capabilities = ["create", "update"]
+   }
+   ```
+
+1. In ServiceNow, create an **SSH Private Key** credential, select
+   "External credential store", and set the Credential ID to the `issue` path
+   with the `user` query parameter.
+
+The resolver validates that `ssh_private_key` credentials contain a username
+and a private key, and that `ssh_certificate` credentials also contain the
+signed certificate.
+
+### Bearer tokens
+
+To resolve a bearer token, store the token under the `bearer_token` key. For
+the `bearer` credential type, the resolver validates that a `bearer_token`
+value is present. For example, to store a token in a KV v2 secret engine
+mounted at `secret`:
+
+```shell-session
+$ vault kv put secret/api-token bearer_token="<token>"
+```
+
+Then set the Credential ID to `secret/data/api-token`.
 
 ### Configuring the resolver to use a secret
 
@@ -112,6 +207,8 @@ In the ServiceNow UI:
    [ReadSecretVersion endpoint](/vault/api-docs/secret/kv/kv-v2#read-secret-version)
    of your secrets plugin and credential. For example, the endpoint
    for a secret stored on the path `ssh` under a KV v2 secret engine mounted at
-   `secret` is `/secret/data/ssh`.
+   `secret` is `/secret/data/ssh`. For signed SSH certificates, use the SSH
+   engine's `issue` path with the `user` query parameter, such as
+   `ssh/issue/my-role?user=ssh-user`.
 1. Click "Test credential" then select a MID server and target to test your
    configuration.
